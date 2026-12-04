@@ -1,0 +1,103 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Super.Launcher;
+
+// What the launcher needs to know about a game. Read from launcher.json in the game's repo root. Paths are relative to the root.
+public sealed class GameProfile
+{
+    public const string FileName = "launcher.json";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    // Shown in the title bar and used for the settings folder, the dist folder and the zip name.
+    public string Name { get; set; } = "";
+
+    // The csproj of the game exe, such as "src/Trains.Super.csproj".
+    public string GameProject { get; set; } = "";
+
+    // A csproj the game depends on that is built on its own in a fast build, such as "engine/Trains.Engine.csproj". Null for none.
+    public string? LibraryProject { get; set; }
+
+    // Projects the game depends on, built in this order on their own in a fast build, such as "src/EventBus/EventBus.csproj".
+    public string[] LibraryProjects { get; set; } = [];
+
+    // The exe's name without .exe. Defaults to the game project's name.
+    public string? ExeName { get; set; }
+
+    // Folders besides the game's and the library's whose files make the game need a rebuild, such as "data".
+    public string[] SourceFolders { get; set; } = [];
+
+    // The Super checkout. A change in it forces a full build. "" for none.
+    public string EngineFolder { get; set; } = "../super";
+
+    // Files whose change forces a full build. Defaults to Directory.Build.props and the two projects.
+    public string[]? ProjectFiles { get; set; }
+
+    // False to always run a full dotnet build on Play. For games whose dependencies a fast build (--no-dependencies) would leave stale.
+    public bool FastBuild { get; set; } = true;
+
+    // An MSBuild property set to true to skip the content cook (a fast build). Null when the game has none.
+    public string? SkipCookProperty { get; set; }
+
+    // A file in the build output that exists once content is cooked. Null when the game has no cook step.
+    public string? ContentMarker { get; set; }
+
+    // Names the environment variables and markers the game uses to talk to the launcher: {PREFIX}_LAUNCHER and so on.
+    public string? EnvPrefix { get; set; }
+
+    // Values for the game's --graphics option. The first choice is always the game's default.
+    public string[] GraphicsProfiles { get; set; } = [];
+
+    // Named ways to start the game, picked from a dropdown. See LaunchConfiguration.
+    public LaunchConfiguration[] Configurations { get; set; } = [];
+
+    public string TargetFramework { get; set; } = "net10.0";
+
+    // The game's arguments for the smoke test of the published exe. {dist} is the dist folder.
+    public string[] SmokeArguments { get; set; } = ["--seed", "1", "--size", "640x360", "--screenshot", "{dist}/smoke.png"];
+
+    // Every library csproj in build order: LibraryProject first, then LibraryProjects.
+    [JsonIgnore]
+    public string[] Libraries => [.. new[] { LibraryProject }.OfType<string>().Concat(LibraryProjects).Distinct()];
+
+    // The configuration with this name, or null for none or an unknown one.
+    public LaunchConfiguration? Configuration(string name) =>
+        name == "" ? null : Configurations.FirstOrDefault(configuration => configuration.Name == name);
+
+    [JsonIgnore]
+    public string ResolvedExeName => ExeName ?? Path.GetFileNameWithoutExtension(GameProject);
+
+    [JsonIgnore]
+    public string ResolvedEnvPrefix => (EnvPrefix ?? Name).ToUpperInvariant();
+
+    public static GameProfile Load(string root)
+    {
+        string file = Path.Combine(root, FileName);
+        var profile = JsonSerializer.Deserialize<GameProfile>(File.ReadAllText(file), JsonOptions)
+            ?? throw new JsonException($"{file} is empty.");
+        if (profile.Name == "" || profile.GameProject == "")
+        {
+            throw new JsonException($"{file} needs \"name\" and \"gameProject\".");
+        }
+
+        if (profile.Configurations.Any(configuration => string.IsNullOrWhiteSpace(configuration.Name)))
+        {
+            throw new JsonException($"{file}: every configuration needs a \"name\".");
+        }
+
+        if (profile.Configurations.GroupBy(configuration => configuration.Name).FirstOrDefault(group => group.Count() > 1) is { } twice)
+        {
+            throw new JsonException($"{file}: two configurations are named \"{twice.Key}\".");
+        }
+
+        return profile;
+    }
+}

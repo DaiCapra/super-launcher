@@ -1,0 +1,66 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Super.Launcher;
+
+public enum LaunchMode
+{
+    Run,
+    HotReload,
+    LoadSave,
+}
+
+// What the window edits. Saved between runs.
+public sealed class LaunchSettings
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public LaunchMode Mode { get; set; } = LaunchMode.Run;
+    public bool Release { get; set; }
+    public bool ForceFullBuild { get; set; }
+    public string Seed { get; set; } = "";
+    public string Graphics { get; set; } = "";
+    public string DebugChannels { get; set; } = "";
+    public bool TieredJit { get; set; } = true;
+    public string ExtraArgs { get; set; } = "";
+
+    // The picked launch configuration's name, "" for none.
+    public string ConfigurationName { get; set; } = "";
+
+    // Set for one start by a restart request from the game: true loads the quicksave, false starts a new world. Null follows the mode.
+    [JsonIgnore]
+    public bool? LoadOverride { get; set; }
+
+    public bool Watches => Mode is LaunchMode.HotReload or LaunchMode.LoadSave;
+
+    // Release only applies to Run: hot reload wants the Debug build.
+    public string Configuration => Release && !Watches ? "Release" : "Debug";
+
+    // Missing or broken settings give the defaults.
+    public static LaunchSettings Load(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                return JsonSerializer.Deserialize<LaunchSettings>(File.ReadAllText(path), JsonOptions) ?? new LaunchSettings();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return new LaunchSettings();
+    }
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+    }
+}

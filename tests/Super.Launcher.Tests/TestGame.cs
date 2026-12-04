@@ -1,0 +1,16 @@
+namespace Super.Launcher.Tests;
+
+internal static class TestGame
+{
+    public static readonly GameProfile Profile = new()
+    {
+        Name = "Trains",
+        GameProject = "src/Trains.Super.csproj",
+        LibraryProject = "engine/Trains.Engine.csproj",
+        SourceFolders = ["data"],
+        SkipCookProperty = "TrainsSkipCook",
+        ContentMarker = "content.dev.json",
+    };
+
+    public static readonly RepoPaths Paths = new(@"C:\repo\trains", Profile);
+}
