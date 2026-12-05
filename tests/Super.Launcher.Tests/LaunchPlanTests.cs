@@ -12,7 +12,7 @@ public class LaunchPlanTests
     });
 
     private static LaunchState State(string saved = "stamp", string savedRestore = "stamp", bool cooked = true) =>
-        new("stamp", saved, savedRestore, cooked);
+        new("stamp", saved, savedRestore, cooked ? null : "no content.dev.json");
 
     // Trains' one library and the game.
     private static SourceState Sources(string library, string game, string savedLibrary, string savedGame) =>
@@ -232,7 +232,7 @@ public class LaunchPlanTests
     {
         var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(cooked: false));
 
-        Assert.Contains("no cooked content", plan.Summary);
+        Assert.Contains("no cooked content: no content.dev.json", plan.Summary);
     }
 
     [Fact]

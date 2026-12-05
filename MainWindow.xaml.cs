@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private bool _showingSettings;
     private readonly string _settingsPath;
     private readonly ConcurrentQueue<LogLine> _pending = new();
+    private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
     private readonly DispatcherTimer _flush;
 
     private RunningProcess? _step;
@@ -34,7 +35,6 @@ public partial class MainWindow : Window
     private bool _busy;
     private bool _stopRequested;
     private bool _lockHintShown;
-    private int _logLines;
 
     public MainWindow(RepoPaths paths)
     {
@@ -55,12 +55,49 @@ public partial class MainWindow : Window
             ConfigurationBox.Visibility = Visibility.Collapsed;
         }
         ShowSettings(LaunchSettings.Load(_settingsPath));
+        ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(paths);
 
         // Output arrives on pool threads; it's added to the list in batches so a chatty build doesn't flood the UI.
         _flush = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => FlushLog(), Dispatcher);
         _flush.Start();
 
         AddLine($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
+    }
+
+    private void OnTabChanged(object sender, RoutedEventArgs e)
+    {
+        // Checked fires while InitializeComponent is still building the window, before the views exist.
+        if (PlayView is null || OptionsView is null)
+        {
+            return;
+        }
+
+        bool options = OptionsTab.IsChecked == true;
+        PlayView.Visibility = options ? Visibility.Collapsed : Visibility.Visible;
+        OptionsView.Visibility = options ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AddExclusions(object sender, RoutedEventArgs e) => ChangeExclusionsAsync(add: true);
+
+    private void RemoveExclusions(object sender, RoutedEventArgs e) => ChangeExclusionsAsync(add: false);
+
+    private async void ChangeExclusionsAsync(bool add)
+    {
+        AddExclusionsButton.IsEnabled = false;
+        RemoveExclusionsButton.IsEnabled = false;
+        ExclusionResult.Foreground = (Brush)FindResource("SecondaryTextBrush");
+        ExclusionResult.Text = "Waiting for the UAC prompt…";
+
+        string[] folders = DefenderExclusions.Folders(_paths);
+        string? error = await DefenderExclusions.ChangeAsync(folders, add);
+        string done = add ? "Added Defender exclusions" : "Removed Defender exclusions";
+        string text = error is null ? $"{done} for {folders.Length} folders." : $"Couldn't change the exclusions: {error}.";
+        ExclusionResult.Foreground = (Brush)FindResource(error is null ? "SuccessBrush" : "ErrorBrush");
+        ExclusionResult.Text = text;
+        AddLine(text, error is null ? LogKind.Success : LogKind.Error);
+
+        AddExclusionsButton.IsEnabled = true;
+        RemoveExclusionsButton.IsEnabled = true;
     }
 
     private void ShowSettings(LaunchSettings settings)
@@ -79,6 +116,9 @@ public partial class MainWindow : Window
         GraphicsBox.SelectedIndex = Math.Max(0, Array.IndexOf(_graphicsProfiles, settings.Graphics));
         DebugBox.Text = settings.DebugChannels;
         ExtraArgsBox.Text = settings.ExtraArgs;
+        InfoFilter.IsChecked = settings.ShowLogInfo;
+        WarningsFilter.IsChecked = settings.ShowLogWarnings;
+        ErrorsFilter.IsChecked = settings.ShowLogErrors;
         OnModeChanged(this, new RoutedEventArgs());
     }
 
@@ -94,6 +134,9 @@ public partial class MainWindow : Window
         Graphics = _graphicsProfiles[Math.Max(0, GraphicsBox.SelectedIndex)],
         DebugChannels = DebugBox.Text,
         ExtraArgs = ExtraArgsBox.Text,
+        ShowLogInfo = InfoFilter.IsChecked == true,
+        ShowLogWarnings = WarningsFilter.IsChecked == true,
+        ShowLogErrors = ErrorsFilter.IsChecked == true,
         ConfigurationName = _configurations[Math.Max(0, ConfigurationBox.SelectedIndex)],
     };
 
@@ -141,7 +184,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Play(object sender, RoutedEventArgs e) => PlayAsync();
+    // Each press of Play starts a fresh log. Restarts the game asks for keep it.
+    private void Play(object sender, RoutedEventArgs e)
+    {
+        if (!_busy)
+        {
+            ClearLog(sender, e);
+            _lockHintShown = false;
+            PlayAsync();
+        }
+    }
 
     private void OnRestartRequested(string statusFile, bool load)
     {
@@ -264,7 +316,7 @@ public partial class MainWindow : Window
                 stamp,
                 BuildStamp.Read(slot.BuildStampFile(configuration)),
                 BuildStamp.Read(slot.RestoreStampFile),
-                slot.ContentCooked(configuration),
+                slot.MissingContent(configuration),
                 LaunchPlan.Sources(slot, configuration)), restarting: current is not null);
         });
         if (_stopRequested)
@@ -365,6 +417,7 @@ public partial class MainWindow : Window
             {
                 [_paths.Restart.StatusVariable] = statusFile,
                 [_paths.Restart.SavesVariable] = saveFolder ?? paths.SaveFolder(configuration),
+                [TaskbarGroup.Variable] = TaskbarGroup.Id(_paths.Profile),
             },
         };
         AddLine($"> {command}", LogKind.Step);
@@ -655,13 +708,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool atEnd = Log.VerticalOffset + Log.ViewportHeight >= Log.ExtentHeight - 4;
+        bool atEnd = IsLogAtEnd();
 
         // One paragraph per line: WPF only re-lays-out the new blocks, whereas one huge
         // paragraph is re-measured in full on every change. Cap per tick to stay responsive.
         var blocks = Log.Document.Blocks;
         var batch = new List<Block>();
-        while (batch.Count < MaxLinesPerFlush && _pending.TryDequeue(out var line))
+        for (int i = 0; i < MaxLinesPerFlush && _pending.TryDequeue(out var line); i++)
         {
             var text = line.Text.Length > MaxLineLength ? line.Text[..MaxLineLength] + "…" : line.Text;
             var run = new Run(text);
@@ -675,21 +728,54 @@ public partial class MainWindow : Window
                 run.FontWeight = FontWeights.SemiBold;
             }
 
-            batch.Add(new Paragraph(run) { Margin = new Thickness(0) });
+            var block = new Paragraph(run) { Margin = new Thickness(0) };
+            _logHistory.Enqueue((line.Kind, block));
+            if (IsLogKindVisible(line.Kind))
+            {
+                batch.Add(block);
+            }
         }
 
         blocks.AddRange(batch);
-        _logLines += batch.Count;
-
-        while (_logLines > MaxLogLines)
+        while (_logHistory.Count > MaxLogLines)
         {
-            blocks.Remove(blocks.FirstBlock);
-            _logLines--;
+            var (kind, block) = _logHistory.Dequeue();
+            if (IsLogKindVisible(kind))
+            {
+                blocks.Remove(block);
+            }
         }
 
         if (atEnd)
         {
             Log.ScrollToEnd();
+        }
+    }
+
+    private bool IsLogAtEnd() => Log.VerticalOffset + Log.ViewportHeight >= Log.ExtentHeight - 4;
+
+    private bool IsLogKindVisible(LogKind kind) => kind switch
+    {
+        LogKind.Warning => WarningsFilter.IsChecked == true,
+        LogKind.Error => ErrorsFilter.IsChecked == true,
+        _ => InfoFilter.IsChecked == true,
+    };
+
+    private void OnLogFilterChanged(object sender, RoutedEventArgs e)
+    {
+        bool atEnd = IsLogAtEnd();
+        double offset = Log.VerticalOffset;
+        var blocks = Log.Document.Blocks;
+        blocks.Clear();
+        blocks.AddRange(_logHistory.Where(entry => IsLogKindVisible(entry.Kind)).Select(entry => entry.Block));
+
+        if (atEnd)
+        {
+            Log.ScrollToEnd();
+        }
+        else
+        {
+            Log.ScrollToVerticalOffset(offset);
         }
     }
 
@@ -704,8 +790,9 @@ public partial class MainWindow : Window
 
     private void ClearLog(object sender, RoutedEventArgs e)
     {
+        _pending.Clear();
+        _logHistory.Clear();
         Log.Document.Blocks.Clear();
-        _logLines = 0;
     }
 
     private void OpenLogs(object sender, RoutedEventArgs e) => OpenFolder(_paths.Logs);

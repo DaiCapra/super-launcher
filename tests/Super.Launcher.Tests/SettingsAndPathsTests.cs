@@ -8,7 +8,16 @@ public class SettingsAndPathsTests
         string file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "settings.json");
         try
         {
-            new LaunchSettings { Mode = LaunchMode.LoadSave, Seed = "7", TieredJit = false, ExtraArgs = "--stats" }.Save(file);
+            new LaunchSettings
+            {
+                Mode = LaunchMode.LoadSave,
+                Seed = "7",
+                TieredJit = false,
+                ExtraArgs = "--stats",
+                ShowLogInfo = false,
+                ShowLogWarnings = false,
+                ShowLogErrors = false,
+            }.Save(file);
 
             var loaded = LaunchSettings.Load(file);
 
@@ -16,10 +25,34 @@ public class SettingsAndPathsTests
             Assert.Equal("7", loaded.Seed);
             Assert.False(loaded.TieredJit);
             Assert.Equal("--stats", loaded.ExtraArgs);
+            Assert.False(loaded.ShowLogInfo);
+            Assert.False(loaded.ShowLogWarnings);
+            Assert.False(loaded.ShowLogErrors);
         }
         finally
         {
             Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Settings_Without_Log_Filters_Show_All_Levels()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, """{"Seed":"7"}""");
+
+            var loaded = LaunchSettings.Load(file);
+
+            Assert.Equal("7", loaded.Seed);
+            Assert.True(loaded.ShowLogInfo);
+            Assert.True(loaded.ShowLogWarnings);
+            Assert.True(loaded.ShowLogErrors);
+        }
+        finally
+        {
+            File.Delete(file);
         }
     }
 

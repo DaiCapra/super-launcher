@@ -33,8 +33,21 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
 
     public string GameExe(string configuration) => Path.Combine(OutputFolder(configuration), Profile.ResolvedExeName + ".exe");
 
-    public bool ContentCooked(string configuration) => File.Exists(GameExe(configuration)) &&
-        (Profile.ContentMarker is not { } marker || File.Exists(Path.Combine(OutputFolder(configuration), marker)));
+    // Why content doesn't count as cooked, such as "no Erdenstone.exe", or null when it does.
+    public string? MissingContent(string configuration)
+    {
+        if (!File.Exists(GameExe(configuration)))
+        {
+            return $"no {Path.GetFileName(GameExe(configuration))}";
+        }
+
+        if (Profile.ContentMarker is { } marker && !File.Exists(Path.Combine(OutputFolder(configuration), marker)))
+        {
+            return $"no {marker}";
+        }
+
+        return null;
+    }
 
     public string BuildStampFile(string configuration) =>
         Path.Combine(StampFolder, configuration == "Debug" ? "super.stamp" : $"super.{configuration}.stamp");

@@ -19,13 +19,16 @@ public sealed record Command(
 }
 
 // What the folder looks like now: the stamp of Super and the project files, the stamps saved by the last full build and
-// restore, and whether content was cooked for the build's configuration.
+// restore, and what's missing for content to count as cooked for the build's configuration (null when nothing is).
 public sealed record LaunchState(
     string Stamp,
     string SavedBuildStamp,
     string SavedRestoreStamp,
-    bool ContentCooked,
-    SourceState? Sources = null);
+    string? MissingContent,
+    SourceState? Sources = null)
+{
+    public bool ContentCooked => MissingContent is null;
+}
 
 // A library's folder, the file its sources stamp is saved to, its stamp now and the one saved by its last build.
 public sealed record LibrarySource(string Folder, string StampFile, string Now, string Saved)
@@ -75,7 +78,7 @@ public sealed class LaunchPlan
             paths.Root);
 
         string? reason = paths.Profile.FastBuild
-            ? FullBuildReason(settings.ForceFullBuild, state.SavedBuildStamp, state.Stamp, state.ContentCooked)
+            ? FullBuildReason(settings.ForceFullBuild, state.SavedBuildStamp, state.Stamp, state.MissingContent)
             : "fast build is off";
         if (reason is not null)
         {
@@ -143,7 +146,7 @@ public sealed class LaunchPlan
         environment["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1";
         var game = new Command("dotnet watch", "dotnet", watchArguments, environment, paths.Root);
 
-        string? reason = FullBuildReason(settings.ForceFullBuild, state.SavedRestoreStamp, state.Stamp, contentCooked: true);
+        string? reason = FullBuildReason(settings.ForceFullBuild, state.SavedRestoreStamp, state.Stamp, missingContent: null);
         var build = new List<Command>();
         if (reason is not null)
         {
@@ -171,7 +174,7 @@ public sealed class LaunchPlan
         };
     }
 
-    private static string? FullBuildReason(bool forced, string savedStamp, string stamp, bool contentCooked)
+    private static string? FullBuildReason(bool forced, string savedStamp, string stamp, string? missingContent)
     {
         if (forced)
         {
@@ -188,7 +191,7 @@ public sealed class LaunchPlan
             return "the engine or a project file changed";
         }
 
-        return contentCooked ? null : "no cooked content";
+        return missingContent is null ? null : $"no cooked content: {missingContent}";
     }
 
     private static Dictionary<string, string?> GameEnvironment(LaunchSettings settings, RepoPaths paths, bool skipCook)

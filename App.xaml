@@ -60,7 +60,7 @@
 
             <!-- Buttons: flat, 4 px corners. Hover and pressed fills come from ButtonHoverBrush / ButtonPressedBrush,
                  so AccentButton only overrides those keys. -->
-            <Style TargetType="Button">
+            <Style x:Key="ButtonStyle" TargetType="ButtonBase">
                 <Style.Resources>
                     <SolidColorBrush x:Key="ButtonHoverBrush" Color="{StaticResource HoverColor}" />
                     <SolidColorBrush x:Key="ButtonPressedBrush" Color="{StaticResource PressedColor}" />
@@ -76,7 +76,7 @@
                 <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
-                        <ControlTemplate TargetType="Button">
+                        <ControlTemplate TargetType="ButtonBase">
                             <Border x:Name="Bd"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
@@ -92,9 +92,6 @@
                                 <Trigger Property="IsPressed" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
                                 </Trigger>
-                                <Trigger Property="IsKeyboardFocused" Value="True">
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource TextBrush}" />
-                                </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
                                     <Setter TargetName="Bd" Property="Opacity" Value="0.6" />
@@ -103,6 +100,14 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+
+            <Style TargetType="Button" BasedOn="{StaticResource ButtonStyle}">
+                <Style.Triggers>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                        <Setter Property="BorderBrush" Value="{StaticResource TextBrush}" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
 
             <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -427,7 +432,7 @@
                                         <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand" />
                                     </Track.DecreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb Style="{StaticResource ScrollThumb}" MinHeight="24" />
+                                        <Thumb Style="{StaticResource ScrollThumb}" />
                                     </Track.Thumb>
                                     <Track.IncreaseRepeatButton>
                                         <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand" />
@@ -452,7 +457,7 @@
                                                 <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand" />
                                             </Track.DecreaseRepeatButton>
                                             <Track.Thumb>
-                                                <Thumb Style="{StaticResource ScrollThumb}" MinWidth="24" />
+                                                <Thumb Style="{StaticResource ScrollThumb}" />
                                             </Track.Thumb>
                                             <Track.IncreaseRepeatButton>
                                                 <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand" />

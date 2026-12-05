@@ -50,6 +50,63 @@
             </Setter>
         </Style>
 
+        <Style x:Key="LogFilterButton" TargetType="ToggleButton" BasedOn="{StaticResource ButtonStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="IsChecked" Value="True" />
+            <Setter Property="FocusVisualStyle">
+                <Setter.Value>
+                    <Style>
+                        <Setter Property="Control.Template">
+                            <Setter.Value>
+                                <ControlTemplate>
+                                    <Rectangle Margin="2" Stroke="{StaticResource SecondaryTextBrush}"
+                                               StrokeDashArray="1 2" RadiusX="2" RadiusY="2" />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Title bar tabs: flat text, an accent line under the open one. -->
+        <Style x:Key="TabButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
             <Style.Resources>
                 <SolidColorBrush x:Key="ButtonHoverBrush" Color="#FFE81123" />
@@ -77,7 +134,12 @@
                     <Path Width="24" Height="24" Data="{StaticResource TrainIcon}" StrokeThickness="2" Stroke="{StaticResource AccentBrush}"
                           StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                 </Viewbox>
-                <TextBlock x:Name="TitleText" Text="Launcher" Margin="8,0,0,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock x:Name="TitleText" Text="Launcher" Margin="8,0,16,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                           VerticalAlignment="Center" />
+                <RadioButton x:Name="PlayTab" Content="Play" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
+                             IsChecked="True" Checked="OnTabChanged" />
+                <RadioButton x:Name="OptionsTab" Content="Options" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
+                             Checked="OnTabChanged" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal">
                 <Button Style="{StaticResource CaptionButton}" Content="&#xE921;" ToolTip="Minimize" Click="Minimize" />
@@ -86,7 +148,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1">
+        <Grid x:Name="PlayView" Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="280" />
                 <ColumnDefinition Width="*" />
@@ -141,21 +203,62 @@
             </Border>
 
             <!-- Log: read-only rich text, so text can be selected across lines (drag, Ctrl+A) and copied. -->
-            <RichTextBox x:Name="Log" Grid.Column="1"
-                         IsReadOnly="True"
-                         IsReadOnlyCaretVisible="False"
-                         Background="{StaticResource PanelBrush}"
-                         Foreground="{StaticResource TextBrush}"
-                         BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0"
-                         Padding="4,8"
-                         FontFamily="{StaticResource MonoFont}" FontSize="12"
-                         SelectionBrush="{StaticResource AccentBrush}"
-                         VerticalScrollBarVisibility="Auto"
-                         HorizontalScrollBarVisibility="Disabled">
-                <FlowDocument PagePadding="6,0" />
-
-            </RichTextBox>
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Border BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0" Padding="10,8">
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="InfoFilter" Content="Info" Style="{StaticResource LogFilterButton}"
+                                      Click="OnLogFilterChanged" />
+                        <ToggleButton x:Name="WarningsFilter" Content="Warnings" Style="{StaticResource LogFilterButton}"
+                                      Click="OnLogFilterChanged" />
+                        <ToggleButton x:Name="ErrorsFilter" Content="Errors" Style="{StaticResource LogFilterButton}"
+                                      Click="OnLogFilterChanged" />
+                    </StackPanel>
+                </Border>
+                <RichTextBox x:Name="Log" Grid.Row="1"
+                             IsReadOnly="True"
+                             IsReadOnlyCaretVisible="False"
+                             Background="{StaticResource PanelBrush}"
+                             Foreground="{StaticResource TextBrush}"
+                             BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0"
+                             Padding="4,8"
+                             FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             SelectionBrush="{StaticResource AccentBrush}"
+                             VerticalScrollBarVisibility="Auto"
+                             HorizontalScrollBarVisibility="Disabled">
+                    <FlowDocument PagePadding="6,0" />
+                </RichTextBox>
+            </Grid>
         </Grid>
+
+        <!-- Options: machine setup that isn't part of a run. -->
+        <Border x:Name="OptionsView" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource WindowBrush}"
+                BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,4,24,16">
+                <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="WINDOWS DEFENDER" Style="{StaticResource SectionHeader}" />
+                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,10"
+                               Text="Defender scans every file a build writes and every DLL it loads. Excluding these folders makes builds faster, but nothing in them is scanned. Windows asks for admin with a UAC prompt. Defender only shows its exclusions to admins, so the launcher can't say whether they're set now, only whether a change worked." />
+                    <ItemsControl x:Name="ExclusionFolderList" Margin="0,0,0,12">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,0,4" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="AddExclusionsButton" Content="Add exclusions" Margin="0,0,8,0" Click="AddExclusions"
+                                ToolTip="Add-MpPreference -ExclusionPath for the folders above, as admin." />
+                        <Button x:Name="RemoveExclusionsButton" Content="Remove exclusions" Click="RemoveExclusions"
+                                ToolTip="Remove-MpPreference -ExclusionPath for the folders above, as admin." />
+                    </StackPanel>
+                    <TextBlock x:Name="ExclusionResult" Margin="0,10,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
 
         <!-- Footer: status, progress while busy, then the actions. -->
         <Border Grid.Row="2" Background="{StaticResource WindowBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0"

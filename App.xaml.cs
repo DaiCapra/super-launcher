@@ -36,6 +36,7 @@ public partial class App : Application
 
         var paths = new RepoPaths(root, profile);
         MakeShortcut(paths);
+        TaskbarGroup.Join(profile);
         MainWindow = new MainWindow(paths);
         MainWindow.Show();
     }

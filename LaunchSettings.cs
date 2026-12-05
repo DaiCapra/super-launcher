@@ -28,6 +28,9 @@ public sealed class LaunchSettings
     public string DebugChannels { get; set; } = "";
     public bool TieredJit { get; set; } = true;
     public string ExtraArgs { get; set; } = "";
+    public bool ShowLogInfo { get; set; } = true;
+    public bool ShowLogWarnings { get; set; } = true;
+    public bool ShowLogErrors { get; set; } = true;
 
     // The picked launch configuration's name, "" for none.
     public string ConfigurationName { get; set; } = "";
