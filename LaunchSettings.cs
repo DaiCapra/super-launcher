@@ -21,12 +21,15 @@ public sealed class LaunchSettings
     };
 
     public LaunchMode Mode { get; set; } = LaunchMode.Run;
+    public StartKind Start { get; set; } = StartKind.QuickStart;
     public bool Release { get; set; }
     public bool ForceFullBuild { get; set; }
     public string Seed { get; set; } = "";
     public string Graphics { get; set; } = "";
     public string DebugChannels { get; set; } = "";
     public bool TieredJit { get; set; } = true;
+    public bool EmbedGame { get; set; }
+    public bool CoverTaskbar { get; set; }
     public string ExtraArgs { get; set; } = "";
     public bool ShowLogInfo { get; set; } = true;
     public bool ShowLogWarnings { get; set; } = true;

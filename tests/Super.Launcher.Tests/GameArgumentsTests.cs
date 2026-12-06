@@ -89,4 +89,60 @@ public class GameArgumentsTests
     {
         Assert.Empty(GameArguments.Split("   "));
     }
+
+    private static readonly GameProfile WithStarts = new()
+    {
+        Name = "Game",
+        GameProject = "src/Game.csproj",
+        Starts = new GameStarts { Normal = ["--menu"], QuickStart = [], Quickload = ["--quickload"] },
+    };
+
+    [Theory]
+    [InlineData(StartKind.Normal, "--menu")]
+    [InlineData(StartKind.QuickStart, null)]
+    [InlineData(StartKind.Quickload, "--quickload")]
+    public void The_Picked_Start_Adds_Its_Arguments(StartKind start, string? expected)
+    {
+        var arguments = GameArguments.For(new LaunchSettings { Start = start }, game: WithStarts);
+
+        Assert.Equal(expected is null ? [] : [expected], arguments);
+    }
+
+    [Fact]
+    public void Loading_The_Latest_Save_Ignores_The_Start()
+    {
+        var settings = new LaunchSettings { Mode = LaunchMode.LoadSave, Start = StartKind.Quickload };
+
+        Assert.Equal(["--load"], GameArguments.For(settings, game: WithStarts));
+    }
+
+    [Fact]
+    public void A_Restart_Into_A_New_World_Is_A_Quick_Start()
+    {
+        var settings = new LaunchSettings { Start = StartKind.Quickload, LoadOverride = false };
+
+        Assert.Empty(GameArguments.For(settings, game: WithStarts));
+    }
+
+    [Fact]
+    public void Starts_Load_From_Launcher_Json()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"launcher-starts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, GameProfile.FileName),
+                """{ "name": "Game", "gameProject": "src/Game.csproj", "starts": { "quickStart": [], "quickload": ["--quickload"] } }""");
+
+            var starts = GameProfile.Load(root).Starts!;
+
+            Assert.False(starts.Has(StartKind.Normal));
+            Assert.True(starts.Has(StartKind.QuickStart));
+            Assert.Equal(["--quickload"], starts.Quickload);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

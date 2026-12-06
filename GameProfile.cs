@@ -59,6 +59,9 @@ public sealed class GameProfile
     // Named ways to start the game, picked from a dropdown. See LaunchConfiguration.
     public LaunchConfiguration[] Configurations { get; set; } = [];
 
+    // The arguments for each way to start the game. Null hides the start choice.
+    public GameStarts? Starts { get; set; }
+
     public string TargetFramework { get; set; } = "net10.0";
 
     // The game's arguments for the smoke test of the published exe. {dist} is the dist folder.

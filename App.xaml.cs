@@ -11,8 +11,12 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // --background is for tests that drive the launcher: see MainWindow.Background.
+        bool background = e.Args.Contains(BackgroundFlag);
+        string[] args = [.. e.Args.Where(arg => arg != BackgroundFlag)];
+
         // The game's repo is the first argument, or the first folder up from the current one that holds launcher.json.
-        string? root = e.Args.Length > 0 ? RootFromArgument(e.Args[0]) : RepoPaths.FindRoot(Environment.CurrentDirectory);
+        string? root = args.Length > 0 ? RootFromArgument(args[0]) : RepoPaths.FindRoot(Environment.CurrentDirectory);
         if (root is null)
         {
             MessageBox.Show(
@@ -37,9 +41,11 @@ public partial class App : Application
         var paths = new RepoPaths(root, profile);
         MakeShortcut(paths);
         TaskbarGroup.Join(profile);
-        MainWindow = new MainWindow(paths);
+        MainWindow = new MainWindow(paths, background);
         MainWindow.Show();
     }
+
+    private const string BackgroundFlag = "--background";
 
     private static string? RootFromArgument(string argument)
     {
@@ -66,6 +72,7 @@ public partial class App : Application
         string script =
             $"$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{Quote(shortcut)}'); " +
             $"$s.TargetPath = '{Quote(exe)}'; $s.Arguments = '\"{Quote(paths.Root)}\"'; $s.WorkingDirectory = '{Quote(paths.Root)}'; " +
+            $"$s.IconLocation = '{Quote(exe)},0'; " +
             $"$s.Description = 'Builds and starts {Quote(paths.Profile.Name)}'; $s.Save()";
         try
         {

@@ -9,9 +9,16 @@ public static class GameArguments
     public static List<string> For(LaunchSettings settings, string? repoRoot = null, GameProfile? game = null)
     {
         var arguments = new List<string>();
-        if (settings.LoadOverride ?? settings.Mode == LaunchMode.LoadSave)
+        bool loadRestart = settings.LoadOverride ?? settings.Mode == LaunchMode.LoadSave;
+        if (loadRestart)
         {
             arguments.Add("--load");
+        }
+        else if (game?.Starts is { } starts)
+        {
+            // A restart into a new world (LoadOverride false) is a quick start, whatever start is picked.
+            var kind = settings.LoadOverride == false ? StartKind.QuickStart : settings.Start;
+            arguments.AddRange(starts.Arguments(kind) ?? []);
         }
 
         if (!string.IsNullOrWhiteSpace(settings.Seed))
