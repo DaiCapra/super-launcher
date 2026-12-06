@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
@@ -10,7 +11,6 @@ namespace Super.Launcher;
 public sealed class MaximizedBounds
 {
     private const int WmGetMinMaxInfo = 0x0024;
-    private const uint MonitorDefaultToNearest = 2;
 
     private readonly Window _window;
     private readonly Func<bool> _coverTaskbar;
@@ -29,37 +29,27 @@ public sealed class MaximizedBounds
     {
         bool maximized = _window.WindowState == WindowState.Maximized;
         _window.Topmost = maximized && _coverTaskbar();
-        if (maximized)
+        var handle = new WindowInteropHelper(_window).Handle;
+        if (maximized && Area(handle) is (var area, _))
         {
-            var handle = new WindowInteropHelper(_window).Handle;
-            var monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
-            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-            if (GetMonitorInfo(monitor, ref info))
-            {
-                var area = _coverTaskbar() ? info.Monitor : info.Work;
-                SetWindowPos(handle, IntPtr.Zero, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, 0x0014);
-            }
+            SetWindowPos(handle, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, SwpNoZOrder | SwpNoActivate);
         }
     }
 
+    // The area a maximized window fills, and the monitor it's on.
+    private (ScreenRect Area, ScreenRect Monitor)? Area(IntPtr window) =>
+        MonitorOf(window) is { } info ? (_coverTaskbar() ? info.Monitor : info.Work, info.Monitor) : null;
+
     private IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message != WmGetMinMaxInfo)
+        if (message != WmGetMinMaxInfo || Area(hwnd) is not (var area, var monitor))
         {
             return IntPtr.Zero;
         }
 
-        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
-        {
-            return IntPtr.Zero;
-        }
-
-        var area = _coverTaskbar() ? info.Monitor : info.Work;
         var minMax = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-        minMax.MaxPosition = new Point32 { X = area.Left - info.Monitor.Left, Y = area.Top - info.Monitor.Top };
-        minMax.MaxSize = new Point32 { X = area.Right - area.Left, Y = area.Bottom - area.Top };
+        minMax.MaxPosition = new Point32 { X = area.Left - monitor.Left, Y = area.Top - monitor.Top };
+        minMax.MaxSize = new Point32 { X = area.Width, Y = area.Height };
         Marshal.StructureToPtr(minMax, lParam, true);
         handled = true;
         return IntPtr.Zero;
@@ -81,31 +71,4 @@ public sealed class MaximizedBounds
         public Point32 MinTrackSize;
         public Point32 MaxTrackSize;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int Size;
-        public NativeRect Monitor;
-        public NativeRect Work;
-        public uint Flags;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
 }

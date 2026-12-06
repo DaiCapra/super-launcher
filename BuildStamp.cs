@@ -10,10 +10,11 @@ public static class BuildStamp
 {
     public static string Compute(RepoPaths paths)
     {
-        string head = paths.Super is { } super ? Git(super, "rev-parse", "HEAD") : "";
-        string status = paths.Super is { } engine ? Git(engine, "status", "--porcelain", "--", "src", "tools") : "";
-        var files = paths.ProjectFiles.Where(File.Exists).Select(file => (file, File.GetLastWriteTimeUtc(file).Ticks));
-        return Combine(head, status, files);
+        // The two git runs take tens of milliseconds each, so they run side by side.
+        var head = Task.Run(() => paths.Super is { } super ? Git(super, "rev-parse", "HEAD") : "");
+        var status = Task.Run(() => paths.Super is { } engine ? Git(engine, "status", "--porcelain", "--", "src", "tools") : "");
+        var files = paths.ProjectFiles.Where(File.Exists).Select(file => (file, File.GetLastWriteTimeUtc(file).Ticks)).ToList();
+        return Combine(head.Result, status.Result, files);
     }
 
     public static string Combine(string head, string status, IEnumerable<(string Path, long Ticks)> files)

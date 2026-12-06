@@ -174,9 +174,10 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="GamePlayButton" Style="{StaticResource TitleIconButton}" Content="{StaticResource PlayIcon}"
-                            Click="Play" ToolTip="Play (§). A running game is stopped first." />
+                            Click="Play" ToolTip="Play (§). A running game is stopped first."
+                            IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" />
                     <Button x:Name="GameStopButton" Style="{StaticResource TitleIconButton}" Content="{StaticResource StopIcon}"
-                            Click="Stop" IsEnabled="False" ToolTip="Stop" />
+                            Click="Stop" ToolTip="Stop" IsEnabled="{Binding IsEnabled, ElementName=StopButton}" />
                 </StackPanel>
                 <Grid Grid.Column="2" Margin="0,0,150,0">
                     <Grid.ColumnDefinitions>

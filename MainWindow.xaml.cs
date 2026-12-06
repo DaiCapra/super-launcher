@@ -26,10 +26,14 @@ public partial class MainWindow : Window
     private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
     private readonly DispatcherTimer _flush;
     private readonly MaximizedBounds _maximizedBounds;
+    private readonly DispatcherTimer _gameView;
 
     private RunningProcess? _step;
     private RunningProcess? _game;
     private bool _gameWatches;
+
+    // Whether the running game's window has been in the Game tab. Once it has gone, the game is closing, not loading.
+    private bool _gameWindowShown;
     private bool _gameInRestartSlot;
     private RunningProcess? _restartingGame;
     private TaskCompletionSource<bool>? _restartSave;
@@ -56,7 +60,14 @@ public partial class MainWindow : Window
             Left = -20000;
             Top = -20000;
             GameHost.TakesFocus = false;
-            ReadCommands();
+            StandardInputCommands.Listen(Dispatcher, new Dictionary<string, Action>
+            {
+                ["play"] = () => Play(this, new RoutedEventArgs()),
+                ["stop"] = () => Stop(this, new RoutedEventArgs()),
+                ["tab play"] = () => PlayTab.IsChecked = true,
+                ["tab game"] = () => GameTab.IsChecked = true,
+                ["tab options"] = () => OptionsTab.IsChecked = true,
+            }, command => AddLine($"Unknown command: {command}", LogKind.Warning));
         }
 
         Title = $"{paths.Profile.Name} Launcher";
@@ -83,6 +94,8 @@ public partial class MainWindow : Window
         _flush.Start();
 
         _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
+        // Windows doesn't say when a window shows inside a hidden one, so the game's window is looked for this often.
+        _gameView = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, (_, _) => ShowGameView(), Dispatcher);
         AddLine($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
     }
 
@@ -98,61 +111,6 @@ public partial class MainWindow : Window
         _maximizedBounds.Apply();
     }
 
-    // In background mode a test drives the launcher with lines on standard input rather than UI Automation, which
-    // lets the launcher take the foreground: "play", "stop", and "tab play|game|options".
-    // The children (git, the build, the game) mustn't inherit the pipe: while this reads it, anything else touching
-    // the same pipe waits, so git hung on its first look at its standard input.
-    private void ReadCommands()
-    {
-        SetHandleInformation(GetStdHandle(StdInputHandle), HandleFlagInherit, 0);
-        var thread = new Thread(() =>
-        {
-            while (Console.In.ReadLine() is { } line)
-            {
-                Dispatcher.InvokeAsync(() => RunCommand(line.Trim()));
-            }
-        })
-        {
-            IsBackground = true,
-        };
-        thread.Start();
-    }
-
-    private const int StdInputHandle = -10;
-    private const uint HandleFlagInherit = 1;
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern nint GetStdHandle(int handle);
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool SetHandleInformation(nint handle, uint mask, uint flags);
-
-    private void RunCommand(string command)
-    {
-        AddLine($"> {command}", LogKind.Step);
-        switch (command)
-        {
-            case "play":
-                Play(this, new RoutedEventArgs());
-                break;
-            case "stop":
-                Stop(this, new RoutedEventArgs());
-                break;
-            case "tab play":
-                PlayTab.IsChecked = true;
-                break;
-            case "tab game":
-                GameTab.IsChecked = true;
-                break;
-            case "tab options":
-                OptionsTab.IsChecked = true;
-                break;
-            default:
-                AddLine($"Unknown command: {command}", LogKind.Warning);
-                break;
-        }
-    }
-
     private void OnTabChanged(object sender, RoutedEventArgs e)
     {
         // Checked fires while InitializeComponent is still building the window, before the views exist.
@@ -161,54 +119,42 @@ public partial class MainWindow : Window
             return;
         }
 
-        PlayView.Visibility = PlayTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        GameView.Visibility = GameTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        OptionsView.Visibility = OptionsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        Footer.Visibility = GameTab.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
-        GameStatusText.Visibility = GameTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        if (GameTab.IsChecked == true)
+        bool game = GameTab.IsChecked == true;
+        PlayView.Visibility = Shown(PlayTab.IsChecked == true);
+        GameView.Visibility = Shown(game);
+        OptionsView.Visibility = Shown(OptionsTab.IsChecked == true);
+        Footer.Visibility = Shown(!game);
+        GameStatusText.Visibility = Shown(game);
+        if (game)
         {
             Dispatcher.InvokeAsync(GameHost.FocusGame, DispatcherPriority.Input);
         }
     }
 
-    // While game runs, shows the Game tab's host whenever the game's window is in it, and hides it when the window
-    // goes, so the view clears as soon as the game closes. Checked often, and for every game dotnet watch restarts.
-    private async Task EmbedGameAsync(RunningProcess game)
+    // Shows the Game tab's host while a game's window is in it, and hides it the moment the window goes, so the view
+    // clears as soon as the game starts closing. Runs while a game does, and once more after it ends.
+    private void ShowGameView()
     {
-        while (_game == game && !game.HasExited)
+        _gameView.IsEnabled = _game is not null;
+        bool shown = GameHost.HasGame;
+        if (shown != (GameHost.Visibility == Visibility.Visible))
         {
-            bool shown = GameHost.HasGame;
-            if (shown && GameHost.Visibility != Visibility.Visible)
+            GameHost.Visibility = shown ? Visibility.Visible : Visibility.Hidden;
+            if (shown)
             {
-                GameHost.Visibility = Visibility.Visible;
+                _gameWindowShown = true;
                 GameHost.Fit();
                 if (GameTab.IsChecked == true)
                 {
                     GameHost.FocusGame();
                 }
-                ShowGameSpinner();
             }
-            else if (!shown && GameHost.Visibility == Visibility.Visible)
-            {
-                HideGameView();
-            }
-
-            await Task.Delay(50);
         }
 
-        if (!GameHost.HasGame)
-        {
-            HideGameView();
-        }
-    }
-
-    // Hides the host, with whatever is left of a closing game in it, and shows the spinner if a game is on its way.
-    private void HideGameView()
-    {
-        GameHost.Visibility = Visibility.Hidden;
         ShowGameSpinner();
     }
+
+    private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
     private void AddExclusions(object sender, RoutedEventArgs e) => ChangeExclusionsAsync(add: true);
 
@@ -366,7 +312,7 @@ public partial class MainWindow : Window
 
     private void OnRestartRequested(string statusFile, bool load)
     {
-        if (_game is not { } game || game.Command.Environment[_paths.Restart.StatusVariable] != statusFile)
+        if (_game is not { } game || !Reports(game, statusFile))
         {
             return;
         }
@@ -473,7 +419,10 @@ public partial class MainWindow : Window
         bool currentSlot = _gameInRestartSlot;
         var prepared = await Task.Run(() =>
         {
-            string stamp = BuildStamp.Compute(paths);
+            // The stamp runs git, and the plan below reads every source file, so they run side by side.
+            var stampTask = Task.Run(() => BuildStamp.Compute(paths));
+            var sources = Task.Run(() => LaunchPlan.Sources(paths, configuration));
+            string stamp = stampTask.Result;
             if (mayReuseCurrent)
             {
                 var active = paths with { RestartSlot = currentSlot };
@@ -491,7 +440,7 @@ public partial class MainWindow : Window
                 BuildStamp.Read(slot.BuildStampFile(configuration)),
                 BuildStamp.Read(slot.RestoreStampFile),
                 slot.MissingContent(configuration),
-                LaunchPlan.Sources(slot, configuration)), restarting: current is not null);
+                slot == paths ? sources.Result : LaunchPlan.Sources(slot, configuration)), restarting: current is not null);
         });
         if (_stopRequested)
         {
@@ -567,6 +516,10 @@ public partial class MainWindow : Window
         }
     }
 
+    // Whether game is the run that reports through statusFile, so a line from an older run doesn't act on a newer one.
+    private bool Reports(RunningProcess? game, string statusFile) =>
+        game?.Command.Environment[_paths.Restart.StatusVariable] == statusFile;
+
     private bool SetRestartStatus(RunningProcess game, string status)
     {
         try
@@ -620,7 +573,7 @@ public partial class MainWindow : Window
                 {
                     Dispatcher.InvokeAsync(() =>
                     {
-                        if (!_busy && !_stopRequested && _game?.Command.Environment[_paths.Restart.StatusVariable] == statusFile)
+                        if (!_busy && !_stopRequested && Reports(_game, statusFile))
                         {
                             ShowGameError();
                         }
@@ -634,7 +587,7 @@ public partial class MainWindow : Window
                 {
                     Dispatcher.InvokeAsync(() =>
                     {
-                        if (_restartingGame?.Command.Environment[_paths.Restart.StatusVariable] == statusFile)
+                        if (Reports(_restartingGame, statusFile))
                         {
                             _restartSave?.TrySetResult(saved);
                         }
@@ -652,10 +605,8 @@ public partial class MainWindow : Window
 
         _game = game;
         _gameWatches = watches;
-        if (embedded)
-        {
-            _ = EmbedGameAsync(game);
-        }
+        _gameWindowShown = false;
+        _gameView.Start();
         _gameInRestartSlot = paths.RestartSlot;
         SetBusy(false, watches ? "Hot reload running. Stop ends dotnet watch and the game." : "Game running");
 
@@ -878,12 +829,11 @@ public partial class MainWindow : Window
         var game = _game;
         _game = null;
         StopButton.IsEnabled = _busy;
-        GameStopButton.IsEnabled = _busy;
         ShowGamePlaying();
         if (game is not null)
         {
             // The view clears at once; the kill can take a moment.
-            HideGameView();
+            GameHost.Visibility = Visibility.Hidden;
             await Task.Run(game.Kill);
             if (!_busy)
             {
@@ -893,11 +843,13 @@ public partial class MainWindow : Window
         }
     }
 
-    // The Game tab's spinner shows while a game it will hold is building or starting.
+    // The Game tab's spinner shows while a game it will hold is building or starting. dotnet watch starts a new game
+    // after each rebuild, so while it runs a missing window means one is on its way.
     private void ShowGameSpinner()
     {
-        bool loading = EmbedBox.IsChecked == true && (_busy || _game is not null) && !GameHost.HasGame;
-        GameSpinner.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        bool starting = _game is not null && (_gameWatches || !_gameWindowShown);
+        bool loading = EmbedBox.IsChecked == true && (_busy || starting) && !GameHost.HasGame;
+        GameSpinner.Visibility = Shown(loading);
     }
 
     // The toolbar's play icon is lit while a game runs.
@@ -920,8 +872,6 @@ public partial class MainWindow : Window
         PlayButton.IsEnabled = !busy;
         BuildExeButton.IsEnabled = !busy;
         StopButton.IsEnabled = busy || _game is not null;
-        GamePlayButton.IsEnabled = !busy;
-        GameStopButton.IsEnabled = StopButton.IsEnabled;
         ShowGameSpinner();
         ShowGamePlaying();
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
@@ -951,9 +901,9 @@ public partial class MainWindow : Window
         if (!_lockHintShown && LogLine.IsLockedFile(text))
         {
             _lockHintShown = true;
-            _pending.Enqueue(new LogLine(
+            AddLine(
                 "A running Super.Cook.Tool may be holding DLLs in super\\tools\\Super.Cook.Tool\\bin. Close it and build again.",
-                LogKind.Warning));
+                LogKind.Warning);
         }
         return kind;
     }

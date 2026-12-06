@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
@@ -8,14 +9,9 @@ namespace Super.Launcher;
 // window, a child of it, is kept the size of the host.
 public sealed class GameHost : HwndHost
 {
-    private const int GwlStyle = -16;
     private const long WsChild = 0x40000000;
     private const long WsVisible = 0x10000000;
     private const long WsClipChildren = 0x02000000;
-    private const uint GwChild = 5;
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
-    private const uint SwpAsyncWindowPos = 0x4000;
 
     // A window class painted near black, so the host doesn't flash the system's light grey while no game is in it.
     private static string? _containerClass;
@@ -46,9 +42,9 @@ public sealed class GameHost : HwndHost
     // for it, which froze the launcher while maximizing.
     public void Fit()
     {
-        if (Game is var game && game != IntPtr.Zero && GetClientRect(_container, out var rect))
+        if (Game is var game && game != IntPtr.Zero && GetClientRect(_container, out var area))
         {
-            SetWindowPos(game, IntPtr.Zero, 0, 0, rect.Right, rect.Bottom, SwpNoZOrder | SwpNoActivate | SwpAsyncWindowPos);
+            SetWindowPos(game, IntPtr.Zero, 0, 0, area.Width, area.Height, SwpNoZOrder | SwpNoActivate | SwpAsyncWindowPos);
         }
     }
 
@@ -89,64 +85,4 @@ public sealed class GameHost : HwndHost
 
         return _containerClass;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WindowClass
-    {
-        public uint Size;
-        public uint Style;
-        public IntPtr WindowProc;
-        public int ClassExtra;
-        public int WindowExtra;
-        public IntPtr Instance;
-        public IntPtr Icon;
-        public IntPtr Cursor;
-        public IntPtr Background;
-        public string? MenuName;
-        public string ClassName;
-        public IntPtr SmallIcon;
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern ushort RegisterClassEx(ref WindowClass info);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
-    private static extern IntPtr GetProcAddress(IntPtr module, string name);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateSolidBrush(uint color);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName, int style, int x, int y,
-        int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hwnd);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetFocus(IntPtr hwnd);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
 }
