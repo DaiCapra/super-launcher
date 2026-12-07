@@ -1027,6 +1027,7 @@ public partial class MainWindow : Window
         StatusText.Text = status;
         PlayButton.IsEnabled = !busy;
         BuildExeButton.IsEnabled = !busy;
+        RunExeButton.IsEnabled = !busy;
         BuildButton.IsEnabled = !busy;
         StopButton.IsEnabled = busy || _game is not null;
         ShowGameSpinner();
@@ -1175,6 +1176,20 @@ public partial class MainWindow : Window
     private void OpenLogs(object sender, RoutedEventArgs e) => OpenFolder(_paths.Logs);
 
     private void OpenDist(object sender, RoutedEventArgs e) => OpenFolder(_paths.Dist);
+
+    // The published exe, started on its own: it outlives the launcher and its output isn't logged, as for a player.
+    private void RunExe(object sender, RoutedEventArgs e)
+    {
+        string exe = _paths.PublishedExe;
+        if (!File.Exists(exe))
+        {
+            AddLine($"There's no {exe} yet. Build exe makes it.", LogKind.Error);
+            return;
+        }
+
+        AddLine($"Run exe: {exe}", LogKind.Step);
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = _paths.PublishFolder });
+    }
 
     private static void OpenFolder(string folder)
     {

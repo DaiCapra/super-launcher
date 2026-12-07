@@ -10,6 +10,9 @@ public sealed class RestartRequest(string prefix)
     public string StatusVariable => $"{prefix}_RESTART_STATUS";
     public string SavesVariable => $"{prefix}_SAVE_FOLDER";
 
+    // The repo's root, so the game can read its settings from the repo and reload them when the Settings tab saves.
+    public string SourceVariable => $"{prefix}_SOURCE";
+
     public string Marker => $"[{Tag}:restart]";
     private string SaveMarker => $"[{Tag}:restart-saved]";
 

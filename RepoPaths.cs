@@ -11,6 +11,7 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
     public string Logs => Path.Combine(Root, "logs");
     public string Dist => Path.Combine(Root, "dist");
     public string PublishFolder => Path.Combine(Dist, Profile.Name);
+    public string PublishedExe => Path.Combine(PublishFolder, Profile.ResolvedExeName + ".exe");
     public string SettingsFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Super.Launcher", Profile.Name, "settings.json");
 

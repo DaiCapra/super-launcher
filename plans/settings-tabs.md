@@ -1,6 +1,6 @@
 # Settings tabs
 
-Done: the form (File) and Overrides tabs, Erdenstone's launcher.json. Next: live changes.
+Done: the form (File) and Overrides tabs, Erdenstone's launcher.json, live changes.
 
 A Settings view in the launcher, like Sparrow's Unity Settings window (Game, Dev, Director, Debug, Test tabs), declared per game in `launcher.json` so any game gets it without launcher code.
 
@@ -36,8 +36,8 @@ No `settings`: no Settings tab in the title bar.
 
 ## Live changes
 
-v1: edits apply on the next start. Later: the launcher tells a running game over stdin (`[prefix:settings] <file>`) and the game reloads what it can.
+The launcher gives every game it starts the repo's root in `{PREFIX}_SOURCE`. A game that wants live settings reads them from the repo rather than its build's copy, watches the folder and reloads on a change. Erdenstone: `LiveSettings` watches `data/Settings` and swaps `GameSettingsProvider`'s settings on the main thread; readers through `DataService` see the new values, objects kept from before don't (as in Sparrow). It prints "Settings reloaded: <files>" to the launcher's log.
 
 ## Notes
 
-- Erdenstone applies GameSettingsDev.json only in Debug builds (`DevSettings.ReadGameJson`), so the Dev tab says so when "Release game" is on.
+- Erdenstone applies GameSettingsDev.json only in Debug builds (`DevSettings.ReadGameJson`); the Dev tab's note says so.

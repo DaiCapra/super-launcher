@@ -265,6 +265,14 @@ public class LaunchPlanTests
     }
 
     [Fact]
+    public void The_Game_Is_Told_The_Repos_Root()
+    {
+        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+
+        Assert.Equal(Paths.Root, plan.Game.Environment["TRAINS_SOURCE"]);
+    }
+
+    [Fact]
     public void Tiered_Jit_Off_Leaves_Environment_Alone()
     {
         var plan = LaunchPlan.Create(new LaunchSettings { TieredJit = false }, Paths, State());

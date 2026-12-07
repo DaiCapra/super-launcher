@@ -197,7 +197,11 @@ public sealed class LaunchPlan
     private static Dictionary<string, string?> GameEnvironment(LaunchSettings settings, RepoPaths paths, bool skipCook)
     {
         // Tells the game the launcher restarts it on request (see RestartRequest).
-        var environment = new Dictionary<string, string?> { [paths.Restart.EnvironmentVariable] = "1" };
+        var environment = new Dictionary<string, string?>
+        {
+            [paths.Restart.EnvironmentVariable] = "1",
+            [paths.Restart.SourceVariable] = paths.Root,
+        };
         if (settings.TieredJit)
         {
             // Starts the game about half a second sooner. Super turns it off so a seed always draws the same picture.

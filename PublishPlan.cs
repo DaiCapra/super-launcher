@@ -11,7 +11,7 @@ public sealed class PublishPlan
 
     public static PublishPlan Create(RepoPaths paths, DateTime date, string commit)
     {
-        string exe = Path.Combine(paths.PublishFolder, paths.Profile.ResolvedExeName + ".exe");
+        string exe = paths.PublishedExe;
         return new PublishPlan
         {
             Publish = LaunchPlan.Dotnet(paths, "Publish",

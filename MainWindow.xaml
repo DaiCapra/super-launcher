@@ -383,6 +383,8 @@
                             <TextBlock Text="Build exe" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="RunExeButton" Content="Run exe" Margin="0,0,8,0" MinWidth="80" Click="RunExe"
+                            ToolTip="Start the exe Build exe published, on its own as a player would." />
                     <Button x:Name="StopButton" Content="Stop" Margin="0,0,8,0" MinWidth="80" Click="Stop" IsEnabled="False" />
                     <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" Click="BuildOnly"
                             ToolTip="Build what changed, as Run would, without starting the game. A running game is stopped first." />
