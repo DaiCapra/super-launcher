@@ -32,9 +32,30 @@ public sealed class GameHost : HwndHost
     // Gives the keyboard to the game, as clicking it would.
     public void FocusGame()
     {
-        if (HasGame && TakesFocus)
+        var game = Game;
+        if (!TakesFocus || !HasGame || GetForegroundWindow() != GetAncestor(game, 2))
         {
-            SetFocus(Game);
+            return;
+        }
+
+        // SetFocus can only target the caller's input queue. The game has its own UI thread, so join the queues
+        // briefly for the handoff and detach again immediately. Do not activate a launcher in the background.
+        uint currentThread = GetCurrentThreadId();
+        uint gameThread = GetWindowThreadProcessId(game, out _);
+        bool attached = gameThread != 0 && gameThread != currentThread && AttachThreadInput(currentThread, gameThread, true);
+        try
+        {
+            if (gameThread == currentThread || attached)
+            {
+                SetFocus(game);
+            }
+        }
+        finally
+        {
+            if (attached)
+            {
+                AttachThreadInput(currentThread, gameThread, false);
+            }
         }
     }
 

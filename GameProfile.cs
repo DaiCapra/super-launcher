@@ -62,6 +62,9 @@ public sealed class GameProfile
     // The arguments for each way to start the game. Null hides the start choice.
     public GameStarts? Starts { get; set; }
 
+    // The Settings tab's tabs, each editing one of the game's JSON files. Null hides the Settings tab.
+    public SettingsProfile? Settings { get; set; }
+
     public string TargetFramework { get; set; } = "net10.0";
 
     // The game's arguments for the smoke test of the published exe. {dist} is the dist folder.
@@ -99,6 +102,19 @@ public sealed class GameProfile
         if (profile.Configurations.GroupBy(configuration => configuration.Name).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
             throw new JsonException($"{file}: two configurations are named \"{twice.Key}\".");
+        }
+
+        if (profile.Settings is { } settings)
+        {
+            if (settings.Tabs.Any(tab => string.IsNullOrWhiteSpace(tab.Name) || string.IsNullOrWhiteSpace(tab.File)))
+            {
+                throw new JsonException($"{file}: every settings tab needs a \"name\" and a \"file\".");
+            }
+
+            if (settings.Tabs.GroupBy(tab => tab.Name).FirstOrDefault(group => group.Count() > 1) is { } same)
+            {
+                throw new JsonException($"{file}: two settings tabs are named \"{same.Key}\".");
+            }
         }
 
         return profile;

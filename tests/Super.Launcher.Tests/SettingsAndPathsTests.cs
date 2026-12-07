@@ -151,6 +151,54 @@ public class SettingsAndPathsTests
     }
 
     [Fact]
+    public void Profile_Reads_Settings_Tabs()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
+                { "name": "X", "gameProject": "x.csproj",
+                  "settings": {
+                    "tabs": [ { "name": "Game", "file": "game.json" }, { "name": "Dev", "file": "dev.json", "overrides": "game.json" } ],
+                    "choices": { "level": ["Low", "High"], "audio.mode": ["Mono"] } } }
+                """);
+
+            var settings = GameProfile.Load(root).Settings!;
+
+            Assert.Equal([SettingsPages.File, SettingsPages.Overrides], settings.Tabs.Select(tab => tab.ResolvedKind));
+            Assert.Equal(["Low", "High"], settings.ChoicesFor("graphics.level"));
+            Assert.Equal(["Mono"], settings.ChoicesFor("audio.mode"));
+            Assert.Null(settings.ChoicesFor("video.mode"));
+            Assert.True(settings.IsHidden("kind"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Profile_Refuses_A_Settings_Tab_Without_A_File()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
+                { "name": "X", "gameProject": "x.csproj", "settings": { "tabs": [ { "name": "Game" } ] } }
+                """);
+
+            var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => GameProfile.Load(root));
+            Assert.Contains("every settings tab needs", error.Message);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Profile_Refuses_Two_Configurations_With_One_Name()
     {
         string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());

@@ -21,12 +21,16 @@ public partial class MainWindow : Window
     private readonly string[] _graphicsProfiles;
     private readonly string[] _configurations;
     private bool _showingSettings;
+    private bool _keepLauncherFocus;
     private readonly string _settingsPath;
     private readonly ConcurrentQueue<LogLine> _pending = new();
     private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
     private readonly DispatcherTimer _flush;
     private readonly MaximizedBounds _maximizedBounds;
     private readonly DispatcherTimer _gameView;
+    private readonly DispatcherTimer _loadingTimer;
+    private readonly Stopwatch _loadingTime = new();
+    private readonly GameShortcut? _gameShortcut;
 
     private RunningProcess? _step;
     private RunningProcess? _game;
@@ -64,12 +68,21 @@ public partial class MainWindow : Window
             {
                 ["play"] = () => Play(this, new RoutedEventArgs()),
                 ["stop"] = () => Stop(this, new RoutedEventArgs()),
+                ["build"] = () => BuildOnly(this, new RoutedEventArgs()),
                 ["tab play"] = () => PlayTab.IsChecked = true,
                 ["tab game"] = () => GameTab.IsChecked = true,
                 ["tab options"] = () => OptionsTab.IsChecked = true,
+                ["tab settings"] = () => SettingsTab.IsChecked = true,
             }, command => AddLine($"Unknown command: {command}", LogKind.Warning));
         }
 
+        if (!background)
+        {
+            _gameShortcut = new GameShortcut(this,
+                () => GameTab.IsChecked == true && GameHost.HasGame && StopButton.IsEnabled,
+                () => Stop(this, new RoutedEventArgs()));
+            Closed += (_, _) => _gameShortcut.Dispose();
+        }
         Title = $"{paths.Profile.Name} Launcher";
         TitleText.Text = Title;
         BuildExeButton.ToolTip = $"Publish a self-contained Release build to dist/{paths.Profile.Name}, smoke test it and zip it.";
@@ -82,7 +95,15 @@ public partial class MainWindow : Window
             ConfigurationLabel.Visibility = Visibility.Collapsed;
             ConfigurationBox.Visibility = Visibility.Collapsed;
         }
-        ShowSettings(LaunchSettings.Load(_settingsPath));
+        var saved = LaunchSettings.Load(_settingsPath);
+        ShowSettings(saved);
+        if (paths.Profile.Settings is { Tabs.Length: > 0 } settingsProfile)
+        {
+            SettingsTab.Visibility = Visibility.Visible;
+            SettingsView.Load(paths.Root, settingsProfile, saved.SettingsTab);
+            SettingsView.TabChanged += SaveSettings;
+            SettingsView.Files!.Failed += message => AddLine(message, LogKind.Warning);
+        }
         ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(paths);
         if (paths.Profile.Starts is null)
         {
@@ -96,6 +117,9 @@ public partial class MainWindow : Window
         _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
         // Windows doesn't say when a window shows inside a hidden one, so the game's window is looked for this often.
         _gameView = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, (_, _) => ShowGameView(), Dispatcher);
+        _loadingTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
+            (_, _) => UpdateLoadingTime(), Dispatcher);
+        _loadingTimer.Stop();
         AddLine($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
     }
 
@@ -114,20 +138,44 @@ public partial class MainWindow : Window
     private void OnTabChanged(object sender, RoutedEventArgs e)
     {
         // Checked fires while InitializeComponent is still building the window, before the views exist.
-        if (PlayView is null || OptionsView is null || GameView is null)
+        if (PlayView is null || OptionsView is null || GameView is null || SettingsView is null)
         {
             return;
+        }
+
+        bool settings = SettingsTab.IsChecked == true;
+        if (settings != SettingsView.IsVisible)
+        {
+            SettingsView.Flush();
         }
 
         bool game = GameTab.IsChecked == true;
         PlayView.Visibility = Shown(PlayTab.IsChecked == true);
         GameView.Visibility = Shown(game);
         OptionsView.Visibility = Shown(OptionsTab.IsChecked == true);
+        SettingsView.Visibility = Shown(settings);
+        if (settings)
+        {
+            SettingsView.UpdateLayout();
+            SettingsView.Shown();
+        }
         Footer.Visibility = Shown(!game);
         GameStatusText.Visibility = Shown(game);
         if (game)
         {
-            Dispatcher.InvokeAsync(GameHost.FocusGame, DispatcherPriority.Input);
+            Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+        }
+        else
+        {
+            _keepLauncherFocus = false;
+        }
+    }
+
+    private void FocusGameIfSelected()
+    {
+        if (GameTab.IsChecked == true && !_keepLauncherFocus)
+        {
+            GameHost.FocusGame();
         }
     }
 
@@ -144,14 +192,25 @@ public partial class MainWindow : Window
             {
                 _gameWindowShown = true;
                 GameHost.Fit();
-                if (GameTab.IsChecked == true)
-                {
-                    GameHost.FocusGame();
-                }
+                FocusGameIfSelected();
+            }
+            else
+            {
+                RestoreLauncherFocus();
             }
         }
 
         ShowGameSpinner();
+    }
+
+    // The embedded game has its own native keyboard focus. Return it to the launcher when that window goes away,
+    // but do not steal focus if the user has switched to another application.
+    private void RestoreLauncherFocus()
+    {
+        if (IsActive && GameTab.IsChecked == true)
+        {
+            GameTab.Focus();
+        }
     }
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
@@ -223,6 +282,7 @@ public partial class MainWindow : Window
         ShowLogWarnings = WarningsFilter.IsChecked == true,
         ShowLogErrors = ErrorsFilter.IsChecked == true,
         ConfigurationName = _configurations[Math.Max(0, ConfigurationBox.SelectedIndex)],
+        SettingsTab = SettingsView?.ActiveTab ?? "",
     };
 
     // Picking a configuration fills the fields it sets; its arguments are added at launch.
@@ -304,9 +364,56 @@ public partial class MainWindow : Window
             _lockHintShown = false;
             if (EmbedBox.IsChecked == true)
             {
+                // Tab can leave focus deliberately on the launcher; a new Play should give it to the game.
+                _keepLauncherFocus = false;
                 GameTab.IsChecked = true;
             }
             PlayAsync();
+        }
+    }
+
+    // Build only: the steps Run would take, with a fresh log, and no game started after them.
+    private void BuildOnly(object sender, RoutedEventArgs e)
+    {
+        if (!_busy)
+        {
+            ClearLog(sender, e);
+            _lockHintShown = false;
+            BuildOnlyAsync();
+        }
+    }
+
+    private async void BuildOnlyAsync()
+    {
+        var settings = ReadSettings();
+        SaveSettings();
+        // Hot reload builds nothing ahead of dotnet watch, so the build is Run's, in the configuration the mode uses.
+        settings.Release = settings.Configuration == "Release";
+        settings.Mode = LaunchMode.Run;
+        _stopRequested = false;
+        SetBusy(true, "Checking what changed");
+
+        bool built = false;
+        try
+        {
+            // The game holds its DLLs, so it's stopped as Play stops it.
+            await StopGameAsync();
+            string binFolder = Path.Combine(_paths.GameFolder, "bin");
+            var strays = _background ? [] : await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + ".exe", binFolder));
+            foreach (int id in strays)
+            {
+                AddLine($"Stopped a game that was still running (process {id})", LogKind.Warning);
+            }
+
+            built = await PrepareGameAsync(settings, _paths with { RestartSlot = false }, null, buildOnly: true) is not null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            AddLine($"Couldn't build: {exception.Message}", LogKind.Error);
+        }
+        finally
+        {
+            SetBusy(false, _stopRequested ? "Stopped" : built ? "Built" : "Build failed");
         }
     }
 
@@ -412,7 +519,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<(LaunchPlan Plan, double Seconds, RepoPaths Paths)?> PrepareGameAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current)
+    private async Task<(LaunchPlan Plan, double Seconds, RepoPaths Paths)?> PrepareGameAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current,
+        bool buildOnly = false)
     {
         string configuration = settings.Configuration;
         bool mayReuseCurrent = current is not null && !_gameWatches && !settings.Watches && !settings.ForceFullBuild;
@@ -450,7 +558,7 @@ public partial class MainWindow : Window
         var plan = prepared.Plan;
         AddLine("");
         AddLine(plan.Summary, LogKind.Step);
-        SetBusy(true, plan.Build.Count == 0 ? "Starting" : "Building");
+        SetBusy(true, plan.Build.Count == 0 && !buildOnly ? "Starting" : "Building");
 
         var buildTime = Stopwatch.StartNew();
         void ShowStep(string label)
@@ -561,6 +669,7 @@ public partial class MainWindow : Window
             },
         };
         AddLine($"> {command}", LogKind.Step);
+        int reportedError = 0;
         RunningProcess game;
         try
         {
@@ -569,6 +678,10 @@ public partial class MainWindow : Window
             {
                 var kind = Enqueue(line, watches ? $"[{clock.Elapsed.TotalSeconds,5:0.0}s] " : "");
                 // dotnet watch can stay alive after a build or its game has failed.
+                if (!watches && kind == LogKind.Error)
+                {
+                    Volatile.Write(ref reportedError, 1);
+                }
                 if (watches && kind == LogKind.Error)
                 {
                     Dispatcher.InvokeAsync(() =>
@@ -611,9 +724,10 @@ public partial class MainWindow : Window
         SetBusy(false, watches ? "Hot reload running. Stop ends dotnet watch and the game." : "Game running");
 
         // dotnet watch starts the game as its own child, so only a direct run can be timed to its window.
-        if (!watches && await game.WaitForWindowAsync(TimeSpan.FromSeconds(60)) is { } windowSeconds)
+        double? windowSeconds = watches ? null : await game.WaitForWindowAsync(TimeSpan.FromSeconds(60));
+        if (windowSeconds is { } elapsed)
         {
-            AddLine($"Window after {windowSeconds:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + windowSeconds:0.0} s)", LogKind.Success);
+            AddLine($"Window after {elapsed:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + elapsed:0.0} s)", LogKind.Success);
         }
 
         int code = await game.WaitAsync();
@@ -631,13 +745,17 @@ public partial class MainWindow : Window
         catch (UnauthorizedAccessException)
         {
         }
+        // A running game can return -1 on close. Before a window opens, or with a reported error, it still indicates failure.
+        bool openedWindow = windowSeconds.HasValue || (_game == game && _gameWindowShown);
+        bool closedNormally = !watches && code == -1 && openedWindow && Volatile.Read(ref reportedError) == 0;
+        bool failed = code != 0 && !closedNormally;
         string exitMessage = $"{(watches ? "dotnet watch" : "Game")} exited with code {code}";
-        AddLine(exitMessage, code == 0 ? LogKind.Step : LogKind.Error);
+        AddLine(exitMessage, failed ? LogKind.Error : LogKind.Step);
         if (_game == game)
         {
             _game = null;
-            SetBusy(_busy, _busy ? StatusText.Text : code == 0 ? "Ready" : exitMessage);
-            if (!_busy && !_stopRequested && code != 0)
+            SetBusy(_busy, _busy ? StatusText.Text : failed ? exitMessage : "Ready");
+            if (!_busy && !_stopRequested && failed)
             {
                 ShowGameError();
             }
@@ -797,13 +915,37 @@ public partial class MainWindow : Window
         return true;
     }
 
-    // § plays, like the Play button. Text boxes take typed characters first, so § still types in them.
+    private void OnLauncherKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Tab || e.KeyboardDevice.Modifiers != ModifierKeys.None || OptionsTab.IsChecked == true)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (e.IsRepeat)
+        {
+            return;
+        }
+
+        bool showGame = PlayTab.IsChecked == true;
+        var tab = showGame ? GameTab : PlayTab;
+        // Keep the keyboard in the launcher so another Tab can switch back.
+        _keepLauncherFocus = showGame;
+        tab.IsChecked = true;
+        tab.Focus();
+    }
+
+    // § toggles Play and Stop. Text boxes take typed characters first, so § still types in them.
     private void OnTextInput(object sender, TextCompositionEventArgs e)
     {
         if (e.Text == "§")
         {
             e.Handled = true;
-            Play(sender, e);
+            if (StopButton.IsEnabled)
+                Stop(sender, e);
+            else if (PlayButton.IsEnabled)
+                Play(sender, e);
         }
     }
 
@@ -834,6 +976,7 @@ public partial class MainWindow : Window
         {
             // The view clears at once; the kill can take a moment.
             GameHost.Visibility = Visibility.Hidden;
+            RestoreLauncherFocus();
             await Task.Run(game.Kill);
             if (!_busy)
             {
@@ -849,8 +992,21 @@ public partial class MainWindow : Window
     {
         bool starting = _game is not null && (_gameWatches || !_gameWindowShown);
         bool loading = EmbedBox.IsChecked == true && (_busy || starting) && !GameHost.HasGame;
-        GameSpinner.Visibility = Shown(loading);
+        if (loading && !_loadingTime.IsRunning)
+        {
+            _loadingTime.Restart();
+            UpdateLoadingTime();
+            _loadingTimer.Start();
+        }
+        else if (!loading && _loadingTime.IsRunning)
+        {
+            _loadingTimer.Stop();
+            _loadingTime.Reset();
+        }
+        GameLoading.Visibility = Shown(loading);
     }
+
+    private void UpdateLoadingTime() => GameLoadingTime.Text = $"{(int)_loadingTime.Elapsed.TotalSeconds} s";
 
     // The toolbar's play icon is lit while a game runs.
     private void ShowGamePlaying()
@@ -871,6 +1027,7 @@ public partial class MainWindow : Window
         StatusText.Text = status;
         PlayButton.IsEnabled = !busy;
         BuildExeButton.IsEnabled = !busy;
+        BuildButton.IsEnabled = !busy;
         StopButton.IsEnabled = busy || _game is not null;
         ShowGameSpinner();
         ShowGamePlaying();
@@ -1028,6 +1185,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         SaveSettings();
+        SettingsView.Flush();
         _stopRequested = true;
         if (_restartingGame is { } current)
         {

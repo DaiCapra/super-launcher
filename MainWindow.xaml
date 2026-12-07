@@ -13,6 +13,7 @@
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
         StateChanged="OnStateChanged"
+        PreviewKeyDown="OnLauncherKeyDown"
         TextInput="OnTextInput">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
@@ -162,6 +163,8 @@
                              IsChecked="True" Checked="OnTabChanged" />
                 <RadioButton x:Name="GameTab" Content="Game" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
                              Checked="OnTabChanged" />
+                <RadioButton x:Name="SettingsTab" Content="Settings" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
+                             Checked="OnTabChanged" Visibility="Collapsed" ToolTip="The game's settings files, from launcher.json" />
                 <RadioButton x:Name="OptionsTab" Content="Options" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
                              Checked="OnTabChanged" />
             </StackPanel>
@@ -308,10 +311,17 @@
         <!-- Game: the running game's window, moved in when "Play in launcher" is on. -->
         <Grid x:Name="GameView" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
             <Grid Background="#FF0D0E10">
-                <local:StepSpinner x:Name="GameSpinner" Visibility="Collapsed" />
+                <StackPanel x:Name="GameLoading" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <local:StepSpinner />
+                    <TextBlock x:Name="GameLoadingTime" Margin="0,12,0,0" HorizontalAlignment="Center"
+                               Foreground="{StaticResource SecondaryTextBrush}" />
+                </StackPanel>
                 <local:GameHost x:Name="GameHost" Visibility="Hidden" />
             </Grid>
         </Grid>
+
+        <!-- Settings: the game's settings files, as launcher.json lists them. -->
+        <local:SettingsView x:Name="SettingsView" Grid.Row="1" Visibility="Collapsed" />
 
         <!-- Options: machine setup that isn't part of a run. -->
         <Border x:Name="OptionsView" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource WindowBrush}"
@@ -374,6 +384,8 @@
                         </StackPanel>
                     </Button>
                     <Button x:Name="StopButton" Content="Stop" Margin="0,0,8,0" MinWidth="80" Click="Stop" IsEnabled="False" />
+                    <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" Click="BuildOnly"
+                            ToolTip="Build what changed, as Run would, without starting the game. A running game is stopped first." />
                     <Button x:Name="PlayButton" Content="Play" Style="{StaticResource AccentButton}" MinWidth="110" Click="Play" IsDefault="True"
                             ToolTip="Play (§). A running game is stopped first." />
                 </StackPanel>

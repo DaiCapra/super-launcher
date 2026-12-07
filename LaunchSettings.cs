@@ -35,6 +35,9 @@ public sealed class LaunchSettings
     public bool ShowLogWarnings { get; set; } = true;
     public bool ShowLogErrors { get; set; } = true;
 
+    // The open tab of the Settings view, by name.
+    public string SettingsTab { get; set; } = "";
+
     // The picked launch configuration's name, "" for none.
     public string ConfigurationName { get; set; } = "";
 
