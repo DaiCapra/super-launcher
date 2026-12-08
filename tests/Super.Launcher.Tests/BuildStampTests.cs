@@ -22,6 +22,50 @@ public class BuildStampTests
     }
 
     [Fact]
+    public void Status_Changes_When_A_Modified_File_Is_Edited_Again()
+    {
+        string root = NewFolder();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src"));
+            string file = Path.Combine(root, "src", "A.cs");
+            File.WriteAllText(file, "x");
+            string before = BuildStamp.WithFileTimes(root, " M src/A.cs\0");
+            File.WriteAllText(file, "xy");
+
+            Assert.NotEqual(before, BuildStamp.WithFileTimes(root, " M src/A.cs\0"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Status_Skips_The_Old_Name_Of_A_Rename()
+    {
+        string root = NewFolder();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "new.cs"), "x");
+            File.WriteAllText(Path.Combine(root, "old.cs"), "xyz");
+            File.WriteAllText(Path.Combine(root, "a b.cs"), "xy");
+
+            string[] lines = BuildStamp.WithFileTimes(root, "R  new.cs\0old.cs\0?? a b.cs\0 D gone.cs\0").Split('\n');
+
+            Assert.Equal(3, lines.Length);
+            Assert.StartsWith("R  new.cs|", lines[0]);
+            Assert.EndsWith("|1", lines[0]);
+            Assert.EndsWith("|2", lines[1]);
+            Assert.Equal(" D gone.cs", lines[2]);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Missing_File_Reads_Empty()
     {
         Assert.Equal("", BuildStamp.Read(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "none.stamp")));

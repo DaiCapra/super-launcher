@@ -24,6 +24,10 @@ public partial class MainWindow : Window
     private bool _keepLauncherFocus;
     private readonly ConcurrentQueue<LogLine> _pending = new();
     private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
+
+    // How many of the log's lines are warnings and errors. The rest are info.
+    private int _warningLines;
+    private int _errorLines;
     private readonly DispatcherTimer _flush;
     private readonly MaximizedBounds _maximizedBounds;
     private readonly DispatcherTimer _gameView;
@@ -49,6 +53,9 @@ public partial class MainWindow : Window
     // saved, and games it didn't start are left alone.
     private readonly bool _background;
 
+    // Where the log also goes while a Play or Build sent from outside runs (see RemoteControl).
+    private Action<string>? _remoteLog;
+
     public MainWindow(RepoPaths paths, bool background = false)
     {
         _paths = paths;
@@ -62,20 +69,20 @@ public partial class MainWindow : Window
             Left = -20000;
             Top = -20000;
             GameHost.TakesFocus = false;
-            StandardInputCommands.Listen(Dispatcher, new Dictionary<string, Action>
+            StandardInputCommands.Listen(Dispatcher, new Dictionary<string, Action>(TabCommands())
             {
                 ["play"] = () => Play(this, new RoutedEventArgs()),
                 ["stop"] = () => Stop(this, new RoutedEventArgs()),
                 ["build"] = () => BuildOnly(this, new RoutedEventArgs()),
-                ["tab play"] = () => PlayTab.IsChecked = true,
-                ["tab game"] = () => GameTab.IsChecked = true,
-                ["tab options"] = () => OptionsTab.IsChecked = true,
-                ["tab settings"] = () => SettingsTab.IsChecked = true,
             }, command => AddLine($"Unknown command: {command}", LogKind.Warning));
         }
 
         if (!background)
         {
+            // A background launcher is driven over standard input, and leaves the pipe to the one on screen.
+            // The pipe goes with the process, which ends when this window closes.
+            RemoteControl.Listen(RemoteControl.PipeName(paths.Root),
+                (command, write) => Dispatcher.InvokeAsync(() => RunCommandAsync(command, write)).Task.Unwrap(), CancellationToken.None);
             _gameShortcut = new GameShortcut(this,
                 () => GameTab.IsChecked == true && GameHost.HasGame && StopButton.IsEnabled,
                 () => Stop(this, new RoutedEventArgs()));
@@ -122,6 +129,58 @@ public partial class MainWindow : Window
             (_, _) => UpdateLoadingTime(), Dispatcher);
         _loadingTimer.Stop();
         AddLine($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
+    }
+
+    private Dictionary<string, Action> TabCommands() => new()
+    {
+        ["tab play"] = () => PlayTab.IsChecked = true,
+        ["tab game"] = () => GameTab.IsChecked = true,
+        ["tab options"] = () => OptionsTab.IsChecked = true,
+        ["tab settings"] = () => SettingsTab.IsChecked = true,
+    };
+
+    // A command from another process (see RemoteControl). Play is done when the game's window shows, Build when the
+    // build ends, and write gets the lines logged until then.
+    private async Task<int> RunCommandAsync(string command, Action<string> write)
+    {
+        switch (command)
+        {
+            case "status":
+                write($"Launcher: {StatusText.Text}");
+                write(_game is null ? "Game: none" : "Game: running");
+                return RemoteControl.Worked;
+            case "stop":
+                await StopAsync();
+                write("Stopped");
+                return RemoteControl.Worked;
+            case "play" or "build":
+                if (_busy || _remoteLog is not null)
+                {
+                    write($"Busy: {StatusText.Text}");
+                    return RemoteControl.Failed;
+                }
+
+                _remoteLog = write;
+                try
+                {
+                    bool worked = await (command == "play" ? StartPlay() : StartBuild());
+                    write(StatusText.Text);
+                    return worked ? RemoteControl.Worked : RemoteControl.Failed;
+                }
+                finally
+                {
+                    _remoteLog = null;
+                }
+            default:
+                if (TabCommands().TryGetValue(command, out var run))
+                {
+                    run();
+                    return RemoteControl.Worked;
+                }
+
+                write($"Unknown command: {command}");
+                return RemoteControl.Failed;
+        }
     }
 
     private void OnCoverTaskbarChanged(object sender, RoutedEventArgs e)
@@ -356,30 +415,40 @@ public partial class MainWindow : Window
         return order.FirstOrDefault(starts.Has, saved);
     }
 
-    // Each press of Play starts a fresh log. Restarts the game asks for keep it.
-    private void Play(object sender, RoutedEventArgs e)
+    private void Play(object sender, RoutedEventArgs e) => StartPlay();
+
+    // Each press of Play starts a fresh log. Restarts the game asks for keep it. True once the game's window shows.
+    private Task<bool> StartPlay()
     {
-        if (!_busy)
+        if (_busy)
         {
-            StartLog();
-            if (EmbedBox.IsChecked == true)
-            {
-                // Tab can leave focus deliberately on the launcher; a new Play should give it to the game.
-                _keepLauncherFocus = false;
-                GameTab.IsChecked = true;
-            }
-            PlayAsync();
+            return Task.FromResult(false);
         }
+
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StartLog();
+        if (EmbedBox.IsChecked == true)
+        {
+            // Tab can leave focus deliberately on the launcher; a new Play should give it to the game.
+            _keepLauncherFocus = false;
+            GameTab.IsChecked = true;
+        }
+        PlayAsync(started: started);
+        return started.Task;
     }
 
-    // Build only: the steps Run would take, with a fresh log, and no game started after them.
-    private void BuildOnly(object sender, RoutedEventArgs e)
+    private void BuildOnly(object sender, RoutedEventArgs e) => StartBuild();
+
+    // Build only: the steps Run would take, with a fresh log, and no game started after them. True when it built.
+    private Task<bool> StartBuild()
     {
-        if (!_busy)
+        if (_busy)
         {
-            StartLog();
-            BuildOnlyAsync();
+            return Task.FromResult(false);
         }
+
+        StartLog();
+        return BuildOnlyAsync();
     }
 
     private void StartLog()
@@ -403,7 +472,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void BuildOnlyAsync()
+    private async Task<bool> BuildOnlyAsync()
     {
         var settings = ReadSettings();
         SaveSettings();
@@ -430,6 +499,8 @@ public partial class MainWindow : Window
         {
             SetBusy(false, _stopRequested ? "Stopped" : built ? "Built" : "Build failed");
         }
+
+        return built && !_stopRequested;
     }
 
     private void OnRestartRequested(string statusFile, bool load)
@@ -452,7 +523,8 @@ public partial class MainWindow : Window
         PlayAsync(game, load);
     }
 
-    private async void PlayAsync(RunningProcess? current = null, bool load = false)
+    // started, when given, gets whether the game's window showed.
+    private async void PlayAsync(RunningProcess? current = null, bool load = false, TaskCompletionSource<bool>? started = null)
     {
         if (_busy)
         {
@@ -504,7 +576,7 @@ public partial class MainWindow : Window
 
             _restartingGame = null;
             string? saveFolder = load ? current?.Command.Environment[_paths.Restart.SavesVariable] : null;
-            await RunGameAsync(next.Plan.Game, settings.Watches, next.Seconds, next.Paths, settings.Configuration, saveFolder);
+            await RunGameAsync(next.Plan.Game, settings.Watches, next.Seconds, next.Paths, settings.Configuration, saveFolder, started);
             replacing = true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
@@ -526,6 +598,8 @@ public partial class MainWindow : Window
                     ShowGameError();
                 }
             }
+            // Does nothing once the window has shown. Otherwise the game didn't start.
+            started?.TrySetResult(false);
         }
     }
 
@@ -653,7 +727,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunGameAsync(Command command, bool watches, double buildSeconds, RepoPaths paths, string configuration, string? saveFolder)
+    private async Task RunGameAsync(Command command, bool watches, double buildSeconds, RepoPaths paths, string configuration, string? saveFolder,
+        TaskCompletionSource<bool>? started = null)
     {
         // The game opens its window inside the Game tab's host, which must be on screen to have a handle to give.
         bool embedded = EmbedBox.IsChecked == true;
@@ -741,6 +816,8 @@ public partial class MainWindow : Window
         {
             AddLine($"Window after {elapsed:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + elapsed:0.0} s)", LogKind.Success);
         }
+        // dotnet watch's game can't be waited for, so a hot reload start counts once watch runs.
+        started?.TrySetResult(watches || windowSeconds.HasValue);
 
         int code = await game.WaitAsync();
         if (_restartingGame == game)
@@ -975,7 +1052,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void Stop(object sender, RoutedEventArgs e)
+    private async void Stop(object sender, RoutedEventArgs e) => await StopAsync();
+
+    private async Task StopAsync()
     {
         _stopRequested = true;
         bool cancelRestart = _restartingGame is not null;
@@ -1098,6 +1177,7 @@ public partial class MainWindow : Window
     private void Write(LogLine line)
     {
         _pending.Enqueue(line);
+        _remoteLog?.Invoke(line.Text);
         if (_background)
         {
             Console.Out.WriteLine(line.Text);
@@ -1134,6 +1214,7 @@ public partial class MainWindow : Window
 
             var block = new Paragraph(run) { Margin = new Thickness(0) };
             _logHistory.Enqueue((line.Kind, block));
+            CountLogLine(line.Kind, 1);
             if (IsLogKindVisible(line.Kind))
             {
                 batch.Add(block);
@@ -1144,16 +1225,38 @@ public partial class MainWindow : Window
         while (_logHistory.Count > MaxLogLines)
         {
             var (kind, block) = _logHistory.Dequeue();
+            CountLogLine(kind, -1);
             if (IsLogKindVisible(kind))
             {
                 blocks.Remove(block);
             }
         }
 
+        ShowLogCounts();
         if (atEnd)
         {
             Log.ScrollToEnd();
         }
+    }
+
+    private void CountLogLine(LogKind kind, int change)
+    {
+        if (kind == LogKind.Warning)
+        {
+            _warningLines += change;
+        }
+        else if (kind == LogKind.Error)
+        {
+            _errorLines += change;
+        }
+    }
+
+    // The number beside each filter's icon: the lines of its kind in the log, shown or not.
+    private void ShowLogCounts()
+    {
+        InfoCount.Text = (_logHistory.Count - _warningLines - _errorLines).ToString();
+        WarningsCount.Text = _warningLines.ToString();
+        ErrorsCount.Text = _errorLines.ToString();
     }
 
     private bool IsLogAtEnd() => Log.VerticalOffset + Log.ViewportHeight >= Log.ExtentHeight - 4;
@@ -1196,6 +1299,9 @@ public partial class MainWindow : Window
     {
         _pending.Clear();
         _logHistory.Clear();
+        _warningLines = 0;
+        _errorLines = 0;
+        ShowLogCounts();
         Log.Document.Blocks.Clear();
     }
 

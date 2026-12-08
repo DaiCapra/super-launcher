@@ -15,6 +15,14 @@ public partial class App : Application
         bool background = e.Args.Contains(BackgroundFlag);
         string[] args = [.. e.Args.Where(arg => arg != BackgroundFlag)];
 
+        // --send <command> hands the command to the launcher already open on the repo, and opens no window.
+        int send = Array.IndexOf(args, SendFlag);
+        string? command = send < 0 ? null : string.Join(' ', args[(send + 1)..]);
+        if (send >= 0)
+        {
+            args = args[..send];
+        }
+
         // The game's repo is the first argument, or the first folder up from the current one that holds launcher.json.
         string? root = args.Length > 0 ? RootFromArgument(args[0]) : RepoPaths.FindRoot(Environment.CurrentDirectory);
         if (root is null)
@@ -23,6 +31,17 @@ public partial class App : Application
                 $"Pass the game's folder as an argument, or start the launcher inside it. The folder must hold a {GameProfile.FileName}.",
                 "Super Launcher");
             Shutdown(1);
+            return;
+        }
+
+        if (command is not null)
+        {
+            int code = RemoteControl.Send(RemoteControl.PipeName(root), command, Console.Out);
+            if (code == RemoteControl.NoLauncher)
+            {
+                Console.Out.WriteLine($"No launcher is open on {root}.");
+            }
+            Shutdown(code);
             return;
         }
 
@@ -46,6 +65,7 @@ public partial class App : Application
     }
 
     private const string BackgroundFlag = "--background";
+    private const string SendFlag = "--send";
 
     private static string? RootFromArgument(string argument)
     {

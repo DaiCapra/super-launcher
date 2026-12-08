@@ -12,7 +12,11 @@ public static class BuildStamp
     {
         // The two git runs take tens of milliseconds each, so they run side by side.
         var head = Task.Run(() => paths.Super is { } super ? Git(super, "rev-parse", "HEAD") : "");
-        var status = Task.Run(() => paths.Super is { } engine ? Git(engine, "status", "--porcelain", "--", "src", "tools") : "");
+        // Every untracked file is listed, not just its folder, so each gets its own time. -z ends each entry with a
+        // NUL and leaves names as they are, where lines would quote and escape some.
+        var status = Task.Run(() => paths.Super is { } engine
+            ? WithFileTimes(engine, Git(engine, "status", "--porcelain", "-z", "--untracked-files=all", "--", "src", "tools"))
+            : "");
         var files = paths.ProjectFiles.Where(File.Exists).Select(file => (file, File.GetLastWriteTimeUtc(file).Ticks)).ToList();
         // Not .Result, which would wrap a failure (no git) in an AggregateException.
         return Combine(head.GetAwaiter().GetResult(), status.GetAwaiter().GetResult(), files);
@@ -27,6 +31,31 @@ public static class BuildStamp
         return string.Join("\n", lines);
     }
 
+    // The entries of git status --porcelain -z, a line each, with the file's write time and size after it. The status
+    // alone stays the same when a file that is already modified is edited again.
+    public static string WithFileTimes(string folder, string status)
+    {
+        var lines = new List<string>();
+        string[] entries = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < entries.Length; i++)
+        {
+            string entry = entries[i];
+            var file = new FileInfo(Path.Combine(folder, entry.Length > 3 ? entry[3..] : ""));
+            lines.Add(file.Exists ? $"{entry}|{TimeAndSize(file)}" : entry);
+            // A rename or a copy is followed by an entry of its own for the old name.
+            if (entry[0] is 'R' or 'C' || (entry.Length > 1 && entry[1] is 'R' or 'C'))
+            {
+                i++;
+            }
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static string TimeAndSize(FileInfo file) => $"{file.LastWriteTimeUtc.Ticks}|{file.Length}";
+
+    internal static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
     // A hash of every file under the folders (bin and obj left out): its path from root, write time and size.
     // Extra lines go in first.
     public static string Sources(string root, IEnumerable<string> folders, params string[] extra)
@@ -40,10 +69,10 @@ public static class BuildStamp
         }
 
         var lines = files
-            .Select(info => $"{Path.GetRelativePath(root, info.FullName)}|{info.LastWriteTimeUtc.Ticks}|{info.Length}")
+            .Select(info => $"{Path.GetRelativePath(root, info.FullName)}|{TimeAndSize(info)}")
             .Order(StringComparer.Ordinal);
         string text = string.Join("\n", extra.Concat(lines));
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        return Hash(text);
     }
 
     private static void AddFiles(DirectoryInfo folder, List<FileInfo> files)

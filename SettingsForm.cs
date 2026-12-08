@@ -8,7 +8,7 @@ using System.Windows.Media;
 namespace Super.Launcher;
 
 // The fields of a settings file as a form: a checkbox for a bool, a text box for a number or string (a dropdown when
-// launcher.json lists its choices), a swatch and four boxes for a colour, a row of swatches for an array of colours,
+// launcher.json lists its choices), a swatch for a colour, a row of swatches for an array of colours,
 // JSON text for any other array, and a header that
 // opens and closes for an object, with a checkbox that turns every on/off field under it on or off. Values are read and
 // written through get and set, so a page decides where they go.
@@ -319,61 +319,28 @@ internal sealed class SettingsForm
         }
     }
 
-    // A swatch, which opens the picker, and the four channels, 0 to 1.
+    // One swatch, which opens the picker.
     private FrameworkElement ColorEditor(FieldRow row)
     {
         string path = row.Path;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal };
-        var swatch = SwatchBox();
-        swatch.MouseLeftButtonUp += (_, _) =>
+        var holder = new ContentControl { HorizontalAlignment = HorizontalAlignment.Left };
+        row.Refresh = () =>
         {
-            if (_get(path) is JsonObject color)
+            _picker.Close();
+            holder.Content = Swatch(_get(path) as JsonObject, swatch =>
             {
-                _picker.Open(swatch, color, picked =>
+                if (_get(path) is JsonObject color)
                 {
-                    Commit(row, picked);
-                    row.Refresh();
-                });
-            }
+                    // The swatch stays, since the picker hangs from it.
+                    _picker.Open(swatch, color, picked =>
+                    {
+                        Commit(row, picked);
+                        Show(swatch, picked);
+                    });
+                }
+            });
         };
-        panel.Children.Add(swatch);
-        var boxes = new Dictionary<string, TextBox>();
-        foreach (string channel in new[] { "r", "g", "b", "a" })
-        {
-            panel.Children.Add(new TextBlock { Text = channel, Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)_resources.FindResource("SecondaryTextBrush") });
-            var box = new TextBox { Width = 72 };
-            boxes[channel] = box;
-            panel.Children.Add(box);
-            box.TextChanged += (_, _) =>
-            {
-                if (_get(path)?.DeepClone() is not JsonObject color)
-                {
-                    return;
-                }
-
-                var number = SettingsDocument.Number(box.Text, null);
-                if (number is not null)
-                {
-                    color[channel] = number;
-                }
-
-                Commit(row, box, number is null ? null : color);
-                swatch.Background = ColorPicker.Brush(color);
-            };
-        }
-
-        row.Refresh = () => Quietly(row, () =>
-        {
-            var color = _get(path) as JsonObject;
-            foreach (var (channel, box) in boxes)
-            {
-                box.Text = color?[channel]?.ToJsonString() ?? "";
-            }
-
-            swatch.Background = ColorPicker.Brush(color);
-        });
-        return panel;
+        return holder;
     }
 
     // An array of colours as swatches: each opens the picker, which can remove it (but not the last), and + adds one.
@@ -396,8 +363,7 @@ internal sealed class SettingsForm
                 var edited = Colors();
                 edited[index] = picked;
                 Commit(row, edited);
-                swatch.Background = ColorPicker.Brush(picked);
-                swatch.ToolTip = ColorPicker.Hex(picked);
+                Show(swatch, picked);
             }, colors.Count < 2 ? null : () =>
             {
                 var edited = Colors();
@@ -415,12 +381,7 @@ internal sealed class SettingsForm
             for (int i = 0; i < colors.Count; i++)
             {
                 int index = i;
-                var swatch = SwatchBox();
-                swatch.Margin = new Thickness(0, 2, 6, 2);
-                swatch.Background = ColorPicker.Brush(colors[i] as JsonObject);
-                swatch.ToolTip = ColorPicker.Hex(colors[i] as JsonObject);
-                swatch.MouseLeftButtonUp += (_, _) => Pick(swatch, index);
-                panel.Children.Add(swatch);
+                panel.Children.Add(Swatch(colors[i] as JsonObject, swatch => Pick(swatch, index)));
             }
 
             var add = new Button { Content = "+", Padding = new Thickness(7, 0, 7, 1), MinWidth = 0, Height = 22, Margin = new Thickness(0, 2, 0, 2),
@@ -438,16 +399,29 @@ internal sealed class SettingsForm
         return panel;
     }
 
-    private Border SwatchBox() => new()
+    // A colour's swatch, with its hex as the tooltip. Clicking it calls clicked with the swatch.
+    private Border Swatch(JsonObject? color, Action<Border> clicked)
     {
-        Width = 22,
-        Height = 22,
-        CornerRadius = new CornerRadius(3),
-        BorderThickness = new Thickness(1),
-        BorderBrush = (Brush)_resources.FindResource("FieldBorderBrush"),
-        Margin = new Thickness(0, 0, 8, 0),
-        Cursor = Cursors.Hand,
-    };
+        var swatch = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(3),
+            BorderThickness = new Thickness(1),
+            BorderBrush = (Brush)_resources.FindResource("FieldBorderBrush"),
+            Margin = new Thickness(0, 2, 6, 2),
+            Cursor = Cursors.Hand,
+        };
+        Show(swatch, color);
+        swatch.MouseLeftButtonUp += (_, _) => clicked(swatch);
+        return swatch;
+    }
+
+    private static void Show(Border swatch, JsonObject? color)
+    {
+        swatch.Background = ColorPicker.Brush(color);
+        swatch.ToolTip = ColorPicker.Hex(color);
+    }
 
     private static JsonNode? ParseJson(string text)
     {
