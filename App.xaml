@@ -239,6 +239,10 @@
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                           Margin="-1,-1,0,0" Visibility="Collapsed" />
                                 </Border>
+                                <!-- Neither on nor off: a group's checkbox over fields that differ. -->
+                                <Path x:Name="Dash" Data="M4 8h8" Stroke="White" StrokeThickness="2" Width="16" Height="16"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"
+                                      IsHitTestVisible="False" Visibility="Collapsed" />
                                 <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
@@ -250,6 +254,11 @@
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="Box" Property="Background" Value="{StaticResource AccentBrush}" />
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="{x:Null}">
+                                    <Setter TargetName="Dash" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="Box" Property="Background" Value="{StaticResource AccentBrush}" />
                                     <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                                 </Trigger>

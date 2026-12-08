@@ -24,8 +24,8 @@ No `settings`: no Settings tab in the title bar.
 
 ## Tab kinds
 
-- **File** (`file` only): the JSON as a form. bool → checkbox, number/string → text box (or a dropdown from `choices`), object → expander, `{r,g,b,a}` → colour swatch + text, arrays → JSON text box. A search box filters by name and path, opening matching expanders. Edits save after 0.3 s idle, keeping key order and formatting style.
-- **Overrides** (`overrides` names the truth file): Sparrow's Dev tab. Shows truth values; editing a field away from truth pins it (bold, added to `overriddenPaths`), ↺ resets it, "Reset all" copies truth, the `enabled` toggle sits in the toolbar. Unpinned fields follow truth when the tab opens.
+- **File** (`file` only): the JSON as a form. bool → checkbox, number/string → text box (or a dropdown from `choices`), object → expander (its checkbox turns every bool under it on or off, a dash when they differ), `{r,g,b,a}` → colour swatch + text, an array of colours → a row of swatches with + (a swatch opens a picker: sliders, hex, Remove), other arrays → JSON text box. A search box filters by name and path, opening matching expanders. Edits save after 0.3 s idle, keeping key order and formatting style.
+- **Overrides** (`overrides` names the truth file): Sparrow's Dev tab. Shows truth values; editing a field away from truth pins it (bold, added to `overriddenPaths`), ↺ resets it (a group's ↺ resets its pinned fields), "Reset all" copies truth, the `enabled` toggle sits in the toolbar. Unpinned fields follow truth when the tab opens.
 - A missing file shows a "Create from defaults" button only for overrides (copy of truth); an unreadable file is never overwritten.
 
 ## Code

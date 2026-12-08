@@ -22,7 +22,6 @@ public partial class MainWindow : Window
     private readonly string[] _configurations;
     private bool _showingSettings;
     private bool _keepLauncherFocus;
-    private readonly string _settingsPath;
     private readonly ConcurrentQueue<LogLine> _pending = new();
     private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
     private readonly DispatcherTimer _flush;
@@ -54,7 +53,6 @@ public partial class MainWindow : Window
     {
         _paths = paths;
         _background = background;
-        _settingsPath = paths.SettingsFile;
         InitializeComponent();
         if (background)
         {
@@ -83,6 +81,9 @@ public partial class MainWindow : Window
                 () => Stop(this, new RoutedEventArgs()));
             Closed += (_, _) => _gameShortcut.Dispose();
         }
+        // A game that showed while the launcher was behind another app didn't get the keyboard then, so it gets it
+        // when the launcher comes back. After WPF has restored its own focus, which activation does first.
+        Activated += (_, _) => Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
         Title = $"{paths.Profile.Name} Launcher";
         TitleText.Text = Title;
         BuildExeButton.ToolTip = $"Publish a self-contained Release build to dist/{paths.Profile.Name}, smoke test it and zip it.";
@@ -95,7 +96,7 @@ public partial class MainWindow : Window
             ConfigurationLabel.Visibility = Visibility.Collapsed;
             ConfigurationBox.Visibility = Visibility.Collapsed;
         }
-        var saved = LaunchSettings.Load(_settingsPath);
+        var saved = LaunchSettings.Load(paths.SettingsFile);
         ShowSettings(saved);
         if (paths.Profile.Settings is { Tabs.Length: > 0 } settingsProfile)
         {
@@ -318,9 +319,9 @@ public partial class MainWindow : Window
 
         try
         {
-            ReadSettings().Save(_settingsPath);
+            ReadSettings().Save(_paths.SettingsFile);
         }
-        catch (IOException e)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             AddLine($"Couldn't save settings: {e.Message}", LogKind.Warning);
         }
@@ -360,8 +361,7 @@ public partial class MainWindow : Window
     {
         if (!_busy)
         {
-            ClearLog(sender, e);
-            _lockHintShown = false;
+            StartLog();
             if (EmbedBox.IsChecked == true)
             {
                 // Tab can leave focus deliberately on the launcher; a new Play should give it to the game.
@@ -377,9 +377,29 @@ public partial class MainWindow : Window
     {
         if (!_busy)
         {
-            ClearLog(sender, e);
-            _lockHintShown = false;
+            StartLog();
             BuildOnlyAsync();
+        }
+    }
+
+    private void StartLog()
+    {
+        ClearLog(this, new RoutedEventArgs());
+        _lockHintShown = false;
+    }
+
+    // Stops games left running from the game's bin folder, such as one an earlier launcher started.
+    private async Task StopStraysAsync()
+    {
+        if (_background)
+        {
+            return;
+        }
+
+        string binFolder = Path.Combine(_paths.GameFolder, "bin");
+        foreach (int id in await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + ".exe", binFolder)))
+        {
+            AddLine($"Stopped a game that was still running (process {id})", LogKind.Warning);
         }
     }
 
@@ -398,12 +418,7 @@ public partial class MainWindow : Window
         {
             // The game holds its DLLs, so it's stopped as Play stops it.
             await StopGameAsync();
-            string binFolder = Path.Combine(_paths.GameFolder, "bin");
-            var strays = _background ? [] : await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + ".exe", binFolder));
-            foreach (int id in strays)
-            {
-                AddLine($"Stopped a game that was still running (process {id})", LogKind.Warning);
-            }
+            await StopStraysAsync();
 
             built = await PrepareGameAsync(settings, _paths with { RestartSlot = false }, null, buildOnly: true) is not null;
         }
@@ -458,12 +473,7 @@ public partial class MainWindow : Window
             if (current is null)
             {
                 await StopGameAsync();
-                string binFolder = Path.Combine(paths.GameFolder, "bin");
-                var strays = _background ? [] : await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + ".exe", binFolder));
-                foreach (int id in strays)
-                {
-                    AddLine($"Stopped a game that was still running (process {id})", LogKind.Warning);
-                }
+                await StopStraysAsync();
             }
             else
             {
@@ -525,30 +535,31 @@ public partial class MainWindow : Window
         string configuration = settings.Configuration;
         bool mayReuseCurrent = current is not null && !_gameWatches && !settings.Watches && !settings.ForceFullBuild;
         bool currentSlot = _gameInRestartSlot;
-        var prepared = await Task.Run(() =>
+        var prepared = await Task.Run(async () =>
         {
-            // The stamp runs git, and the plan below reads every source file, so they run side by side.
+            // The stamp runs git, and the plan below reads every source file, so they run side by side. Awaited rather
+            // than read with .Result, so a failure reaches the caller as itself.
             var stampTask = Task.Run(() => BuildStamp.Compute(paths));
             var sources = Task.Run(() => LaunchPlan.Sources(paths, configuration));
-            string stamp = stampTask.Result;
+            string stamp = await stampTask;
             if (mayReuseCurrent)
             {
                 var active = paths with { RestartSlot = currentSlot };
-                var reuse = CreatePlan(active);
+                var reuse = CreatePlan(active, active == paths ? await sources : LaunchPlan.Sources(active, configuration));
                 if (reuse.Build.Count == 0)
                 {
                     return (Plan: reuse, Paths: active);
                 }
             }
 
-            return (Plan: CreatePlan(paths), Paths: paths);
+            return (Plan: CreatePlan(paths, await sources), Paths: paths);
 
-            LaunchPlan CreatePlan(RepoPaths slot) => LaunchPlan.Create(settings, slot, new LaunchState(
+            LaunchPlan CreatePlan(RepoPaths slot, SourceState slotSources) => LaunchPlan.Create(settings, slot, new LaunchState(
                 stamp,
                 BuildStamp.Read(slot.BuildStampFile(configuration)),
                 BuildStamp.Read(slot.RestoreStampFile),
                 slot.MissingContent(configuration),
-                slot == paths ? sources.Result : LaunchPlan.Sources(slot, configuration)), restarting: current is not null);
+                slotSources), restarting: current is not null);
         });
         if (_stopRequested)
         {
@@ -724,7 +735,8 @@ public partial class MainWindow : Window
         SetBusy(false, watches ? "Hot reload running. Stop ends dotnet watch and the game." : "Game running");
 
         // dotnet watch starts the game as its own child, so only a direct run can be timed to its window.
-        double? windowSeconds = watches ? null : await game.WaitForWindowAsync(TimeSpan.FromSeconds(60));
+        double? windowSeconds = watches ? null
+            : await game.WaitForWindowAsync(TimeSpan.FromSeconds(60), embedded ? () => GameHost.HasGame : null);
         if (windowSeconds is { } elapsed)
         {
             AddLine($"Window after {elapsed:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + elapsed:0.0} s)", LogKind.Success);
@@ -835,6 +847,23 @@ public partial class MainWindow : Window
         AddLine("");
         AddLine("Build exe", LogKind.Step);
 
+        string status;
+        try
+        {
+            status = await BuildExeAsync();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            AddLine($"Couldn't build the exe: {exception.Message}", LogKind.Error);
+            status = "Build exe failed";
+        }
+
+        SetBusy(false, status);
+    }
+
+    // Publishes, smoke tests and zips. Returns the status to end on.
+    private async Task<string> BuildExeAsync()
+    {
         string commit = await Task.Run(() =>
         {
             string hash = BuildStamp.Git(_paths.Root, "rev-parse", "--short", "HEAD").Trim();
@@ -853,15 +882,13 @@ public partial class MainWindow : Window
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             AddLine($"Couldn't clear {_paths.PublishFolder}. Is the published game running? {exception.Message}", LogKind.Error);
-            SetBusy(false, "Build exe failed");
-            return;
+            return "Build exe failed";
         }
 
         var time = Stopwatch.StartNew();
         if (!await RunStepsAsync([plan.Publish], null))
         {
-            SetBusy(false, _stopRequested ? "Stopped" : "Build exe failed");
-            return;
+            return _stopRequested ? "Stopped" : "Build exe failed";
         }
 
         AddLine($"Published in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
@@ -869,8 +896,7 @@ public partial class MainWindow : Window
         SetBusy(true, "Smoke test");
         if (!await SmokeTestAsync(plan.SmokeTest))
         {
-            SetBusy(false, _stopRequested ? "Stopped" : "Smoke test failed");
-            return;
+            return _stopRequested ? "Stopped" : "Smoke test failed";
         }
 
         SetBusy(true, "Zipping");
@@ -881,7 +907,7 @@ public partial class MainWindow : Window
         });
         double megabytes = new FileInfo(plan.ZipPath).Length / (1024.0 * 1024.0);
         AddLine($"Built {plan.ZipPath} ({megabytes:0} MB) in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
-        SetBusy(false, "Exe built");
+        return "Exe built";
     }
 
     // One hidden frame from the published exe. It must exit 0 within two minutes.

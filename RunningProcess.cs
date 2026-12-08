@@ -16,7 +16,6 @@ public sealed class RunningProcess
 
     public Command Command { get; private init; } = null!;
     public bool HasExited => _process.HasExited;
-    public int ExitCode => _process.ExitCode;
 
     public static RunningProcess Start(Command command, Action<string> onLine)
     {
@@ -75,10 +74,14 @@ public sealed class RunningProcess
                 _process.WaitForExit(5000);
             }
         }
-        catch (InvalidOperationException)
+        catch (Exception exception) when (IsKillFailure(exception))
         {
         }
     }
+
+    // What Process.Kill throws for a process that's already gone, can't be opened, or whose tree only partly ended.
+    private static bool IsKillFailure(Exception exception) =>
+        exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException;
 
     // Stops game processes started from folder (and their children) that the launcher didn't start, such as one left
     // from an earlier launcher. Returns their ids.
@@ -101,7 +104,7 @@ public sealed class RunningProcess
                     process.WaitForExit(5000);
                     killed.Add(process.Id);
                 }
-                catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+                catch (Exception exception) when (IsKillFailure(exception))
                 {
                 }
             }
@@ -110,8 +113,9 @@ public sealed class RunningProcess
         return killed;
     }
 
-    // Seconds until the process shows a window, or null if it exits or takes longer than the limit.
-    public async Task<double?> WaitForWindowAsync(TimeSpan limit)
+    // Seconds until the process shows a window, or null if it exits or takes longer than the limit. A game inside the
+    // launcher has no top-level window for Process to find, so the launcher says when it's shown.
+    public async Task<double?> WaitForWindowAsync(TimeSpan limit, Func<bool>? shownInLauncher = null)
     {
         var watch = Stopwatch.StartNew();
         while (watch.Elapsed < limit)
@@ -121,8 +125,7 @@ public sealed class RunningProcess
                 return null;
             }
 
-            _process.Refresh();
-            if (_process.MainWindowHandle != IntPtr.Zero)
+            if (shownInLauncher is not null ? shownInLauncher() : HasMainWindow())
             {
                 return watch.Elapsed.TotalSeconds;
             }
@@ -131,5 +134,11 @@ public sealed class RunningProcess
         }
 
         return null;
+    }
+
+    private bool HasMainWindow()
+    {
+        _process.Refresh();
+        return _process.MainWindowHandle != IntPtr.Zero;
     }
 }

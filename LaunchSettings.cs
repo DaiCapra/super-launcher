@@ -60,7 +60,7 @@ public sealed class LaunchSettings
                 return JsonSerializer.Deserialize<LaunchSettings>(File.ReadAllText(path), JsonOptions) ?? new LaunchSettings();
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
         }
 

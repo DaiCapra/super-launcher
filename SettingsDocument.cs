@@ -136,6 +136,9 @@ public sealed class SettingsDocument
     public static bool IsColor(JsonNode? node) => node is JsonObject value && value.Count == 4
         && new[] { "r", "g", "b", "a" }.All(key => value[key] is JsonValue part && part.GetValueKind() == JsonValueKind.Number);
 
+    // An array of colours, edited as swatches.
+    public static bool IsPalette(JsonNode? node) => node is JsonArray { Count: > 0 } list && list.All(IsColor);
+
     // The paths of every leaf under root, depth first in file order.
     public static IEnumerable<string> Leaves(JsonObject root, string prefix = "")
     {

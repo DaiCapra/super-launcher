@@ -57,9 +57,6 @@ internal sealed class SettingsFiles
     // A file couldn't be written, with the message.
     public event Action<string>? Failed;
 
-    // A file was written.
-    public event Action<string>? Saved;
-
     public string FullPath(string file) => Path.GetFullPath(Path.Combine(_root, file));
 
     // The open document for file, read again when it changed on disk with no edits pending. Throws when it can't be
@@ -102,13 +99,8 @@ internal sealed class SettingsFiles
             try
             {
                 document.Save();
-                Saved?.Invoke(document.Path);
             }
-            catch (IOException e)
-            {
-                Failed?.Invoke($"Couldn't save {document.Path}: {e.Message}");
-            }
-            catch (UnauthorizedAccessException e)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Failed?.Invoke($"Couldn't save {document.Path}: {e.Message}");
             }
@@ -242,7 +234,7 @@ internal sealed class FileSettingsPage(SettingsPageContext context) : SettingsPa
 }
 
 // Sparrow's Dev tab: overrides on top of a truth file. A field set unlike truth is pinned (bold, with a reset button);
-// only pinned fields reach the game.
+// only pinned fields reach the game. A group with a pinned field is bold too, and its reset button resets them all.
 internal sealed class OverrideSettingsPage : SettingsPage
 {
     private readonly CheckBox _enabled = new() { Content = "Enabled", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center,
@@ -318,8 +310,12 @@ internal sealed class OverrideSettingsPage : SettingsPage
                 {
                     overrides.Set(path, value);
                     Edited();
-                    ShowPin(path);
-                }, OverrideDocument.IsBookkeeping, Context.Resources) { RowAdded = AddReset };
+                    ShowPins();
+                }, OverrideDocument.IsBookkeeping, Context.Resources)
+                {
+                    RowAdded = row => AddReset(row.Path, row.Trailing, "Back to the truth value", () => [row]),
+                    GroupAdded = group => AddReset(group.Path, group.Trailing, "Every field in this group back to the truth file's value.", () => group.Rows),
+                };
                 _resets.Clear();
                 ShowForm(form, truth.Root);
             }
@@ -364,44 +360,52 @@ internal sealed class OverrideSettingsPage : SettingsPage
         }
     }
 
-    private void AddReset(FieldRow row)
+    // A reset button for a field (path) or a group: it shows while one of rows is pinned, and resets them.
+    private void AddReset(string path, Panel trailing, string toolTip, Func<IReadOnlyList<FieldRow>> rows)
     {
-        var reset = new Button { Content = "↺", Padding = new Thickness(8, 0, 8, 0), MinWidth = 0, ToolTip = "Back to the truth value" };
+        var reset = new Button { Content = "↺", Padding = new Thickness(8, 0, 8, 0), MinWidth = 0, ToolTip = toolTip, Visibility = Visibility.Hidden };
         reset.Click += (_, _) =>
         {
-            _overrides?.Reset(row.Path);
+            foreach (var row in rows())
+            {
+                _overrides?.Reset(row.Path);
+            }
+
             Edited();
-            row.Refresh();
-            ShowPin(row.Path);
+            Form?.Refresh(rows());
+            ShowPins();
         };
-        row.Trailing.Children.Add(reset);
-        _resets[row.Path] = reset;
+        trailing.Children.Add(reset);
+        _resets[path] = reset;
     }
 
     private void ShowPins()
     {
+        var pinned = _overrides?.Pinned.ToHashSet() ?? [];
         foreach (var row in Form?.Rows ?? [])
         {
-            ShowPin(row.Path);
+            bool on = pinned.Contains(row.Path);
+            row.Label.FontWeight = on ? FontWeights.Bold : FontWeights.Normal;
+            row.Label.Foreground = (Brush)Context.Resources.FindResource(on ? "TextBrush" : "SecondaryTextBrush");
+            ShowReset(row.Path, on);
         }
+
+        foreach (var group in Form?.Groups ?? [])
+        {
+            bool on = group.Rows.Any(row => pinned.Contains(row.Path));
+            group.Label.FontWeight = on ? FontWeights.Bold : FontWeights.SemiBold;
+            ShowReset(group.Path, on);
+        }
+
+        _count.Text = pinned.Count == 1 ? "1 override" : $"{pinned.Count} overrides";
     }
 
-    private void ShowPin(string path)
+    private void ShowReset(string path, bool pinned)
     {
-        bool pinned = _overrides?.IsPinned(path) == true;
-        if (Form?.Rows.FirstOrDefault(row => row.Path == path) is { } row)
-        {
-            row.Label.FontWeight = pinned ? FontWeights.Bold : FontWeights.Normal;
-            row.Label.Foreground = (Brush)Context.Resources.FindResource(pinned ? "TextBrush" : "SecondaryTextBrush");
-        }
-
         if (_resets.TryGetValue(path, out var reset))
         {
             reset.Visibility = pinned ? Visibility.Visible : Visibility.Hidden;
         }
-
-        int count = _overrides?.Pinned.Count ?? 0;
-        _count.Text = count == 1 ? "1 override" : $"{count} overrides";
     }
 
     private void Edited() => Context.Files.Edited();

@@ -14,7 +14,8 @@ public static class BuildStamp
         var head = Task.Run(() => paths.Super is { } super ? Git(super, "rev-parse", "HEAD") : "");
         var status = Task.Run(() => paths.Super is { } engine ? Git(engine, "status", "--porcelain", "--", "src", "tools") : "");
         var files = paths.ProjectFiles.Where(File.Exists).Select(file => (file, File.GetLastWriteTimeUtc(file).Ticks)).ToList();
-        return Combine(head.Result, status.Result, files);
+        // Not .Result, which would wrap a failure (no git) in an AggregateException.
+        return Combine(head.GetAwaiter().GetResult(), status.GetAwaiter().GetResult(), files);
     }
 
     public static string Combine(string head, string status, IEnumerable<(string Path, long Ticks)> files)
@@ -30,31 +31,29 @@ public static class BuildStamp
     // Extra lines go in first.
     public static string Sources(string root, IEnumerable<string> folders, params string[] extra)
     {
-        var files = new List<string>();
+        // The listing holds each file's time and size, so a file that goes while this runs (an editor's temporary
+        // one) isn't looked at again.
+        var files = new List<FileInfo>();
         foreach (string folder in folders)
         {
             AddFiles(new DirectoryInfo(folder), files);
         }
 
         var lines = files
-            .Select(file => new FileInfo(file))
             .Select(info => $"{Path.GetRelativePath(root, info.FullName)}|{info.LastWriteTimeUtc.Ticks}|{info.Length}")
             .Order(StringComparer.Ordinal);
         string text = string.Join("\n", extra.Concat(lines));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 
-    private static void AddFiles(DirectoryInfo folder, List<string> files)
+    private static void AddFiles(DirectoryInfo folder, List<FileInfo> files)
     {
         if (!folder.Exists)
         {
             return;
         }
 
-        foreach (var file in folder.EnumerateFiles())
-        {
-            files.Add(file.FullName);
-        }
+        files.AddRange(folder.EnumerateFiles());
 
         foreach (var child in folder.EnumerateDirectories())
         {
