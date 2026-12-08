@@ -123,6 +123,7 @@ public partial class MainWindow : Window
         _flush.Start();
 
         _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
+        KeyMenuBlock.Install(this);
         // Windows doesn't say when a window shows inside a hidden one, so the game's window is looked for this often.
         _gameView = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, (_, _) => ShowGameView(), Dispatcher);
         _loadingTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
