@@ -1,11 +1,9 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -14,26 +12,12 @@ namespace Super.Launcher;
 
 public partial class MainWindow : Window
 {
-    private const int MaxLogLines = 3000;
-    private const int MaxLinesPerFlush = 400;
-    private const int MaxLineLength = 4000;
     private readonly RepoPaths _paths;
-    private readonly string[] _graphicsProfiles;
-    private readonly string[] _configurations;
-    private bool _showingSettings;
-    private bool _keepLauncherFocus;
-    private readonly ConcurrentQueue<LogLine> _pending = new();
-    private readonly Queue<(LogKind Kind, Paragraph Block)> _logHistory = new();
-
-    // How many of the log's lines are warnings and errors. The rest are info.
-    private int _warningLines;
-    private int _errorLines;
-    private readonly DispatcherTimer _flush;
+    private readonly LauncherLog _log;
+    private readonly LoadingSpinner _spinner;
     private readonly MaximizedBounds _maximizedBounds;
     private readonly DispatcherTimer _gameView;
-    private readonly DispatcherTimer _loadingTimer;
-    private readonly Stopwatch _loadingTime = new();
-    private readonly GameShortcut? _gameShortcut;
+    private readonly TaskbarStatus _taskbar;
 
     private RunningProcess? _step;
     private RunningProcess? _game;
@@ -46,21 +30,30 @@ public partial class MainWindow : Window
     private TaskCompletionSource<bool>? _restartSave;
     private bool _busy;
     private bool _stopRequested;
-    private bool _lockHintShown;
 
     // Set by --background, for tests that drive the launcher while someone uses the desktop: the window opens off
     // screen without taking focus or a taskbar button, the game it holds never gets the keyboard, settings aren't
-    // saved, and games it didn't start are left alone.
+    // saved, games it didn't start are left alone, and the log also goes to standard output.
     private readonly bool _background;
 
-    // Where the log also goes while a Play or Build sent from outside runs (see RemoteControl).
-    private Action<string>? _remoteLog;
+    // A game that built: its plan, how long the build took, and the paths (slot) it runs from.
+    private sealed record PreparedGame(LaunchPlan Plan, double BuildSeconds, RepoPaths Paths);
 
     public MainWindow(RepoPaths paths, bool background = false)
     {
         _paths = paths;
         _background = background;
         InitializeComponent();
+        _log = new LauncherLog(LogBox, (InfoFilter, InfoCount), (WarningsFilter, WarningsCount), (ErrorsFilter, ErrorsCount), toConsole: background);
+        _spinner = new LoadingSpinner(GameLoading, GameLoadingTime);
+        _taskbar = new TaskbarStatus(this);
+        // A filter is saved when clicked: a launcher that's killed, as a rebuild does, never gets to save on closing.
+        foreach (var filter in new[] { InfoFilter, WarningsFilter, ErrorsFilter })
+        {
+            filter.Click += (_, _) => SaveSettings();
+        }
+        WindowCaption.Install(this, TitleBar, MinimizeButton, MaximizeButton, CloseWindowButton);
+        ShowGamePlaying();
         if (background)
         {
             ShowActivated = false;
@@ -71,22 +64,20 @@ public partial class MainWindow : Window
             GameHost.TakesFocus = false;
             StandardInputCommands.Listen(Dispatcher, new Dictionary<string, Action>(TabCommands())
             {
-                ["play"] = () => Play(this, new RoutedEventArgs()),
+                ["play"] = () => StartPlay(),
                 ["stop"] = () => Stop(this, new RoutedEventArgs()),
-                ["build"] = () => BuildOnly(this, new RoutedEventArgs()),
-            }, command => AddLine($"Unknown command: {command}", LogKind.Warning));
+                ["build"] = () => StartBuild(),
+            }, command => _log.Add($"Unknown command: {command}", LogKind.Warning));
         }
-
-        if (!background)
+        else
         {
             // A background launcher is driven over standard input, and leaves the pipe to the one on screen.
             // The pipe goes with the process, which ends when this window closes.
             RemoteControl.Listen(RemoteControl.PipeName(paths.Root),
                 (command, write) => Dispatcher.InvokeAsync(() => RunCommandAsync(command, write)).Task.Unwrap(), CancellationToken.None);
-            _gameShortcut = new GameShortcut(this,
-                () => GameTab.IsChecked == true && GameHost.HasGame && StopButton.IsEnabled,
-                () => Stop(this, new RoutedEventArgs()));
-            Closed += (_, _) => _gameShortcut.Dispose();
+            // The Game tab can lack WPF keyboard focus even after its native game window closes.
+            var shortcut = new GameShortcut(this, () => GameTab.IsChecked == true, TogglePlay, SwitchTab);
+            Closed += (_, _) => shortcut.Dispose();
         }
         // A game that showed while the launcher was behind another app didn't get the keyboard then, so it gets it
         // when the launcher comes back. After WPF has restored its own focus, which activation does first.
@@ -94,15 +85,9 @@ public partial class MainWindow : Window
         Title = $"{paths.Profile.Name} Launcher";
         TitleText.Text = Title;
         BuildExeButton.ToolTip = $"Publish a self-contained Release build to dist/{paths.Profile.Name}, smoke test it and zip it.";
-        _graphicsProfiles = ["", .. paths.Profile.GraphicsProfiles];
-        GraphicsBox.ItemsSource = _graphicsProfiles.Select(profile => profile == "" ? "(game default)" : profile).ToList();
-        _configurations = ["", .. paths.Profile.Configurations.Select(configuration => configuration.Name)];
-        ConfigurationBox.ItemsSource = _configurations.Select(name => name == "" ? "(none)" : name).ToList();
-        if (paths.Profile.Configurations.Length == 0)
-        {
-            ConfigurationLabel.Visibility = Visibility.Collapsed;
-            ConfigurationBox.Visibility = Visibility.Collapsed;
-        }
+        LaunchForm.Load(paths.Profile);
+        LaunchForm.ModeChanged += ShowStartEnabled;
+        LaunchForm.ConfigurationPicked += OnConfigurationPicked;
         var saved = LaunchSettings.Load(paths.SettingsFile);
         ShowSettings(saved);
         if (paths.Profile.Settings is { Tabs.Length: > 0 } settingsProfile)
@@ -110,26 +95,18 @@ public partial class MainWindow : Window
             SettingsTab.Visibility = Visibility.Visible;
             SettingsView.Load(paths.Root, settingsProfile, saved.SettingsTab);
             SettingsView.TabChanged += SaveSettings;
-            SettingsView.Files!.Failed += message => AddLine(message, LogKind.Warning);
+            SettingsView.Files!.Failed += message => _log.Add(message, LogKind.Warning);
         }
         ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(paths);
-        if (paths.Profile.Starts is null)
-        {
-            StartBox.Visibility = Visibility.Collapsed;
-        }
-
-        // Output arrives on pool threads; it's added to the list in batches so a chatty build doesn't flood the UI.
-        _flush = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => FlushLog(), Dispatcher);
-        _flush.Start();
+        StartBox.Visibility = Shown(paths.Profile.Starts is not null);
+        GameMuteButton.Visibility = Shown(paths.Profile.GameSoundToggle && !background);
+        GameMuteButton.IsChecked = File.Exists(paths.GameMuteFile);
 
         _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
         KeyMenuBlock.Install(this);
         // Windows doesn't say when a window shows inside a hidden one, so the game's window is looked for this often.
         _gameView = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, (_, _) => ShowGameView(), Dispatcher);
-        _loadingTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
-            (_, _) => UpdateLoadingTime(), Dispatcher);
-        _loadingTimer.Stop();
-        AddLine($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
+        _log.Add($"{paths.Profile.Name}: {paths.Root}", LogKind.Step);
     }
 
     private Dictionary<string, Action> TabCommands() => new()
@@ -155,13 +132,13 @@ public partial class MainWindow : Window
                 write("Stopped");
                 return RemoteControl.Worked;
             case "play" or "build":
-                if (_busy || _remoteLog is not null)
+                if (_busy || _log.Echo is not null)
                 {
                     write($"Busy: {StatusText.Text}");
                     return RemoteControl.Failed;
                 }
 
-                _remoteLog = write;
+                _log.Echo = write;
                 try
                 {
                     bool worked = await (command == "play" ? StartPlay() : StartBuild());
@@ -170,7 +147,7 @@ public partial class MainWindow : Window
                 }
                 finally
                 {
-                    _remoteLog = null;
+                    _log.Echo = null;
                 }
             default:
                 if (TabCommands().TryGetValue(command, out var run))
@@ -226,15 +203,11 @@ public partial class MainWindow : Window
         {
             Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
         }
-        else
-        {
-            _keepLauncherFocus = false;
-        }
     }
 
     private void FocusGameIfSelected()
     {
-        if (GameTab.IsChecked == true && !_keepLauncherFocus)
+        if (GameTab.IsChecked == true)
         {
             GameHost.FocusGame();
         }
@@ -274,7 +247,36 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnGameMuteChanged(object sender, RoutedEventArgs e)
+    {
+        bool muted = GameMuteButton.IsChecked == true;
+        try
+        {
+            if (muted)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_paths.GameMuteFile)!);
+                File.WriteAllText(_paths.GameMuteFile, "");
+            }
+            else
+            {
+                File.Delete(_paths.GameMuteFile);
+            }
+        }
+        catch (Exception exception) when (IsFileError(exception))
+        {
+            GameMuteButton.IsChecked = File.Exists(_paths.GameMuteFile);
+            _log.Add($"Couldn't change game sound: {exception.Message}", LogKind.Warning);
+        }
+
+        Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+    }
+
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+
+    private static bool IsFileError(Exception exception) => exception is IOException or UnauthorizedAccessException;
+
+    // What a run reports when a file or a process it needs fails it.
+    private static bool IsRunError(Exception exception) => IsFileError(exception) || exception is Win32Exception;
 
     private void AddExclusions(object sender, RoutedEventArgs e) => ChangeExclusionsAsync(add: true);
 
@@ -282,93 +284,51 @@ public partial class MainWindow : Window
 
     private async void ChangeExclusionsAsync(bool add)
     {
-        AddExclusionsButton.IsEnabled = false;
-        RemoveExclusionsButton.IsEnabled = false;
-        ExclusionResult.Foreground = (Brush)FindResource("SecondaryTextBrush");
-        ExclusionResult.Text = "Waiting for the UAC prompt…";
+        AddExclusionsButton.IsEnabled = RemoveExclusionsButton.IsEnabled = false;
+        ShowExclusionResult("Waiting for the UAC prompt…", "SecondaryTextBrush");
 
         string[] folders = DefenderExclusions.Folders(_paths);
         string? error = await DefenderExclusions.ChangeAsync(folders, add);
         string done = add ? "Added Defender exclusions" : "Removed Defender exclusions";
         string text = error is null ? $"{done} for {folders.Length} folders." : $"Couldn't change the exclusions: {error}.";
-        ExclusionResult.Foreground = (Brush)FindResource(error is null ? "SuccessBrush" : "ErrorBrush");
-        ExclusionResult.Text = text;
-        AddLine(text, error is null ? LogKind.Success : LogKind.Error);
+        ShowExclusionResult(text, error is null ? "SuccessBrush" : "ErrorBrush");
+        _log.Add(text, error is null ? LogKind.Success : LogKind.Error);
 
-        AddExclusionsButton.IsEnabled = true;
-        RemoveExclusionsButton.IsEnabled = true;
+        AddExclusionsButton.IsEnabled = RemoveExclusionsButton.IsEnabled = true;
+    }
+
+    private void ShowExclusionResult(string text, string brush)
+    {
+        ExclusionResult.Foreground = this.ThemeBrush(brush);
+        ExclusionResult.Text = text;
     }
 
     private void ShowSettings(LaunchSettings settings)
     {
-        _showingSettings = true;
-        ConfigurationBox.SelectedIndex = Math.Max(0, Array.IndexOf(_configurations, settings.ConfigurationName));
-        ShowConfigurationTip();
-        _showingSettings = false;
-        RunMode.IsChecked = settings.Mode == LaunchMode.Run;
-        HotReloadMode.IsChecked = settings.Mode == LaunchMode.HotReload;
-        LoadSaveMode.IsChecked = settings.Mode == LaunchMode.LoadSave;
+        LaunchForm.Show(settings);
         StartBox.SelectedValue = ShownStart(settings.Start);
-        ReleaseBox.IsChecked = settings.Release;
-        ForceFullBox.IsChecked = settings.ForceFullBuild;
-        TieredJitBox.IsChecked = settings.TieredJit;
-        EmbedBox.IsChecked = settings.EmbedGame;
         CoverTaskbarBox.IsChecked = settings.CoverTaskbar;
-        SeedBox.Text = settings.Seed;
-        GraphicsBox.SelectedIndex = Math.Max(0, Array.IndexOf(_graphicsProfiles, settings.Graphics));
-        DebugBox.Text = settings.DebugChannels;
-        ExtraArgsBox.Text = settings.ExtraArgs;
         InfoFilter.IsChecked = settings.ShowLogInfo;
         WarningsFilter.IsChecked = settings.ShowLogWarnings;
         ErrorsFilter.IsChecked = settings.ShowLogErrors;
-        OnModeChanged(this, new RoutedEventArgs());
+        ShowStartEnabled();
     }
 
-    private LaunchSettings ReadSettings() => new()
+    // The Play tab's form, with what the rest of the window holds.
+    private LaunchSettings ReadSettings()
     {
-        Mode = HotReloadMode.IsChecked == true ? LaunchMode.HotReload
-            : LoadSaveMode.IsChecked == true ? LaunchMode.LoadSave
-            : LaunchMode.Run,
-        Start = StartBox.SelectedValue is StartKind start ? start : StartKind.QuickStart,
-        Release = ReleaseBox.IsChecked == true,
-        ForceFullBuild = ForceFullBox.IsChecked == true,
-        TieredJit = TieredJitBox.IsChecked == true,
-        EmbedGame = EmbedBox.IsChecked == true,
-        CoverTaskbar = CoverTaskbarBox.IsChecked == true,
-        Seed = SeedBox.Text,
-        Graphics = _graphicsProfiles[Math.Max(0, GraphicsBox.SelectedIndex)],
-        DebugChannels = DebugBox.Text,
-        ExtraArgs = ExtraArgsBox.Text,
-        ShowLogInfo = InfoFilter.IsChecked == true,
-        ShowLogWarnings = WarningsFilter.IsChecked == true,
-        ShowLogErrors = ErrorsFilter.IsChecked == true,
-        ConfigurationName = _configurations[Math.Max(0, ConfigurationBox.SelectedIndex)],
-        SettingsTab = SettingsView?.ActiveTab ?? "",
-    };
+        var settings = LaunchForm.Read();
+        settings.Start = StartBox.SelectedValue is StartKind start ? start : StartKind.QuickStart;
+        settings.CoverTaskbar = CoverTaskbarBox.IsChecked == true;
+        settings.ShowLogInfo = InfoFilter.IsChecked == true;
+        settings.ShowLogWarnings = WarningsFilter.IsChecked == true;
+        settings.ShowLogErrors = ErrorsFilter.IsChecked == true;
+        settings.SettingsTab = SettingsView?.ActiveTab ?? "";
+        return settings;
+    }
 
     // Picking a configuration fills the fields it sets; its arguments are added at launch.
-    private void OnConfigurationChanged(object sender, SelectionChangedEventArgs e)
-    {
-        ShowConfigurationTip();
-        if (_showingSettings)
-        {
-            return;
-        }
-
-        var settings = ReadSettings();
-        if (_paths.Profile.Configuration(settings.ConfigurationName) is { } configuration)
-        {
-            ShowSettings(configuration.ApplyTo(settings));
-        }
-    }
-
-    private void ShowConfigurationTip()
-    {
-        var configuration = _paths.Profile.Configuration(_configurations[Math.Max(0, ConfigurationBox.SelectedIndex)]);
-        ConfigurationBox.ToolTip = configuration is null
-            ? "A configuration from launcher.json: fills the fields it sets and adds its arguments."
-            : string.Join(Environment.NewLine, new[] { configuration.Description, "Arguments: " + string.Join(" ", configuration.Arguments) }.OfType<string>());
-    }
+    private void OnConfigurationPicked(LaunchConfiguration configuration) => ShowSettings(configuration.ApplyTo(ReadSettings()));
 
     private void SaveSettings()
     {
@@ -381,25 +341,14 @@ public partial class MainWindow : Window
         {
             ReadSettings().Save(_paths.SettingsFile);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsFileError(e))
         {
-            AddLine($"Couldn't save settings: {e.Message}", LogKind.Warning);
+            _log.Add($"Couldn't save settings: {e.Message}", LogKind.Warning);
         }
     }
 
-    private void OnModeChanged(object sender, RoutedEventArgs e)
-    {
-        if (ReleaseBox is not null)
-        {
-            ReleaseBox.IsEnabled = RunMode.IsChecked == true;
-        }
-
-        // Loading the latest save decides the start itself.
-        if (StartBox is not null)
-        {
-            StartBox.IsEnabled = LoadSaveMode.IsChecked != true;
-        }
-    }
+    // Loading the latest save decides the start itself.
+    private void ShowStartEnabled() => StartBox.IsEnabled = LaunchForm.Mode != LaunchMode.LoadSave;
 
     // The saved start if the game offers it, else the first it does. Starts it doesn't offer are shown disabled.
     private StartKind ShownStart(StartKind saved)
@@ -427,11 +376,9 @@ public partial class MainWindow : Window
         }
 
         var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        StartLog();
-        if (EmbedBox.IsChecked == true)
+        _log.Restart();
+        if (LaunchForm.EmbedsGame)
         {
-            // Tab can leave focus deliberately on the launcher; a new Play should give it to the game.
-            _keepLauncherFocus = false;
             GameTab.IsChecked = true;
         }
         PlayAsync(started: started);
@@ -448,19 +395,28 @@ public partial class MainWindow : Window
             return Task.FromResult(false);
         }
 
-        StartLog();
+        _log.Restart();
         return BuildOnlyAsync();
     }
 
-    private void StartLog()
+    // Saves the settings, as each Play and Build does, and shows the launcher busy. Returns the settings to run with.
+    private LaunchSettings BeginRun()
     {
-        ClearLog(this, new RoutedEventArgs());
-        _lockHintShown = false;
+        var settings = ReadSettings();
+        SaveSettings();
+        _stopRequested = false;
+        SetBusy(true, "Checking what changed");
+        return settings;
     }
 
-    // Stops games left running from the game's bin folder, such as one an earlier launcher started.
-    private async Task StopStraysAsync()
+    // The status a run ends on: Stopped if Stop was pressed, else status.
+    private string StatusUnlessStopped(string status) => _stopRequested ? "Stopped" : status;
+
+    // Stops the launcher's game, then games left running from the game's bin folder, such as one an earlier launcher
+    // started.
+    private async Task StopGamesAsync()
     {
+        await StopGameAsync();
         if (_background)
         {
             return;
@@ -469,36 +425,31 @@ public partial class MainWindow : Window
         string binFolder = Path.Combine(_paths.GameFolder, "bin");
         foreach (int id in await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + ".exe", binFolder)))
         {
-            AddLine($"Stopped a game that was still running (process {id})", LogKind.Warning);
+            _log.Add($"Stopped a game that was still running (process {id})", LogKind.Warning);
         }
     }
 
     private async Task<bool> BuildOnlyAsync()
     {
-        var settings = ReadSettings();
-        SaveSettings();
+        var settings = BeginRun();
         // Hot reload builds nothing ahead of dotnet watch, so the build is Run's, in the configuration the mode uses.
         settings.Release = settings.Configuration == "Release";
         settings.Mode = LaunchMode.Run;
-        _stopRequested = false;
-        SetBusy(true, "Checking what changed");
 
         bool built = false;
         try
         {
             // The game holds its DLLs, so it's stopped as Play stops it.
-            await StopGameAsync();
-            await StopStraysAsync();
-
+            await StopGamesAsync();
             built = await PrepareGameAsync(settings, _paths with { RestartSlot = false }, null, buildOnly: true) is not null;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception exception) when (IsRunError(exception))
         {
-            AddLine($"Couldn't build: {exception.Message}", LogKind.Error);
+            _log.Add($"Couldn't build: {exception.Message}", LogKind.Error);
         }
         finally
         {
-            SetBusy(false, _stopRequested ? "Stopped" : built ? "Built" : "Build failed");
+            SetBusy(false, StatusUnlessStopped(built ? "Built" : "Build failed"), failed: !built && !_stopRequested);
         }
 
         return built && !_stopRequested;
@@ -520,11 +471,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        AddLine(load ? "Restart requested by the game (resume)" : "Restart requested by the game (new world)", LogKind.Step);
+        _log.Add(load ? "Restart requested by the game (resume)" : "Restart requested by the game (new world)", LogKind.Step);
         PlayAsync(game, load);
     }
 
-    // started, when given, gets whether the game's window showed.
+    // Starts the game, or with current, restarts it: the new build is made while current runs, which then saves (when
+    // load) and is replaced. started, when given, gets whether the game's window showed.
     private async void PlayAsync(RunningProcess? current = null, bool load = false, TaskCompletionSource<bool>? started = null)
     {
         if (_busy)
@@ -532,40 +484,31 @@ public partial class MainWindow : Window
             return;
         }
 
-        var settings = ReadSettings();
+        var settings = BeginRun();
         settings.LoadOverride = current is null ? null : load;
-        SaveSettings();
-        _stopRequested = false;
         var paths = _paths with { RestartSlot = current is not null && !_gameInRestartSlot };
         _restartingGame = current;
-        SetBusy(true, "Checking what changed");
 
         bool replacing = false;
         try
         {
             if (current is null)
             {
-                await StopGameAsync();
-                await StopStraysAsync();
+                await StopGamesAsync();
             }
             else
             {
                 SetRestartStatus(current, "Checking what changed…");
             }
 
-            var prepared = await PrepareGameAsync(settings, paths, current);
-            if (prepared is not { } next || _stopRequested)
+            if (await PrepareGameAsync(settings, paths, current) is not { } next || _stopRequested)
             {
                 return;
             }
 
             if (current is not null)
             {
-                if (load && !await SaveForRestartAsync(current))
-                {
-                    return;
-                }
-                if (_stopRequested)
+                if ((load && !await SaveForRestartAsync(current)) || _stopRequested)
                 {
                     return;
                 }
@@ -577,12 +520,12 @@ public partial class MainWindow : Window
 
             _restartingGame = null;
             string? saveFolder = load ? current?.Command.Environment[_paths.Restart.SavesVariable] : null;
-            await RunGameAsync(next.Plan.Game, settings.Watches, next.Seconds, next.Paths, settings.Configuration, saveFolder, started);
+            await RunGameAsync(next, settings, saveFolder, started);
             replacing = true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception exception) when (IsRunError(exception))
         {
-            AddLine($"Couldn't {(current is null ? "start" : "restart")} the game: {exception.Message}", LogKind.Error);
+            _log.Add($"Couldn't {(current is null ? "start" : "restart")} the game: {exception.Message}", LogKind.Error);
         }
         finally
         {
@@ -593,7 +536,7 @@ public partial class MainWindow : Window
                 {
                     SetRestartStatus(current, _stopRequested ? "canceled" : "failed");
                 }
-                SetBusy(false, _stopRequested ? "Stopped" : current is null ? "Start failed" : "Restart failed");
+                SetBusy(false, StatusUnlessStopped(current is null ? "Start failed" : "Restart failed"), failed: !_stopRequested);
                 if (!_stopRequested)
                 {
                     ShowGameError();
@@ -604,13 +547,47 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<(LaunchPlan Plan, double Seconds, RepoPaths Paths)?> PrepareGameAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current,
-        bool buildOnly = false)
+    // Plans and builds. Null when the build failed or Stop was pressed.
+    private async Task<PreparedGame?> PrepareGameAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current, bool buildOnly = false)
+    {
+        var (plan, planPaths) = await PlanAsync(settings, paths, current);
+        if (_stopRequested)
+        {
+            return null;
+        }
+
+        _log.Add("");
+        _log.Add(plan.Summary, LogKind.Step);
+        SetBusy(true, plan.Build.Count == 0 && !buildOnly ? "Starting" : "Building");
+
+        var buildTime = Stopwatch.StartNew();
+        if (!await BuildAsync(plan, current))
+        {
+            return null;
+        }
+
+        double buildSeconds = buildTime.Elapsed.TotalSeconds;
+        if (plan.Build.Count > 0)
+        {
+            _log.Add($"Built in {buildSeconds:0.0} s", LogKind.Success);
+        }
+
+        if (settings.ForceFullBuild)
+        {
+            LaunchForm.ClearForceFullBuild();
+            SaveSettings();
+        }
+
+        return new PreparedGame(plan, buildSeconds, planPaths);
+    }
+
+    // The plan for paths. A restart that may reuse the running game's slot does, when that slot needs no build.
+    private Task<(LaunchPlan Plan, RepoPaths Paths)> PlanAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current)
     {
         string configuration = settings.Configuration;
         bool mayReuseCurrent = current is not null && !_gameWatches && !settings.Watches && !settings.ForceFullBuild;
         bool currentSlot = _gameInRestartSlot;
-        var prepared = await Task.Run(async () =>
+        return Task.Run(async () =>
         {
             // The stamp runs git, and the plan below reads every source file, so they run side by side. Awaited rather
             // than read with .Result, so a failure reaches the caller as itself.
@@ -623,11 +600,11 @@ public partial class MainWindow : Window
                 var reuse = CreatePlan(active, active == paths ? await sources : LaunchPlan.Sources(active, configuration));
                 if (reuse.Build.Count == 0)
                 {
-                    return (Plan: reuse, Paths: active);
+                    return (reuse, active);
                 }
             }
 
-            return (Plan: CreatePlan(paths, await sources), Paths: paths);
+            return (CreatePlan(paths, await sources), paths);
 
             LaunchPlan CreatePlan(RepoPaths slot, SourceState slotSources) => LaunchPlan.Create(settings, slot, new LaunchState(
                 stamp,
@@ -636,50 +613,19 @@ public partial class MainWindow : Window
                 slot.MissingContent(configuration),
                 slotSources), restarting: current is not null);
         });
-        if (_stopRequested)
-        {
-            return null;
-        }
+    }
 
-        var plan = prepared.Plan;
-        AddLine("");
-        AddLine(plan.Summary, LogKind.Step);
-        SetBusy(true, plan.Build.Count == 0 && !buildOnly ? "Starting" : "Building");
-
-        var buildTime = Stopwatch.StartNew();
-        void ShowStep(string label)
-        {
-            if (current is not null)
-            {
-                SetRestartStatus(current, $"{label}…");
-            }
-        }
-
-        bool built = await RunStepsAsync(plan.Build, plan, ShowStep);
+    // Runs the plan's build, then its full build if the fast one failed. A restart shows each step in the game.
+    private async Task<bool> BuildAsync(LaunchPlan plan, RunningProcess? current)
+    {
+        Action<string>? showStep = current is null ? null : label => SetRestartStatus(current, $"{label}…");
+        bool built = await RunStepsAsync(plan.Build, plan, showStep);
         if (!built && !_stopRequested && plan.Fallback.Count > 0)
         {
-            AddLine("Fast build failed, trying a full build", LogKind.Warning);
-            built = await RunStepsAsync(plan.Fallback, plan, ShowStep);
+            _log.Add("Fast build failed, trying a full build", LogKind.Warning);
+            built = await RunStepsAsync(plan.Fallback, plan, showStep);
         }
-
-        if (!built)
-        {
-            return null;
-        }
-
-        double buildSeconds = buildTime.Elapsed.TotalSeconds;
-        if (plan.Build.Count > 0)
-        {
-            AddLine($"Built in {buildSeconds:0.0} s", LogKind.Success);
-        }
-
-        if (settings.ForceFullBuild)
-        {
-            ForceFullBox.IsChecked = false;
-            SaveSettings();
-        }
-
-        return (plan, buildSeconds, prepared.Paths);
+        return built;
     }
 
     private async Task<bool> SaveForRestartAsync(RunningProcess current)
@@ -695,13 +641,13 @@ public partial class MainWindow : Window
             bool saved = await save.Task.WaitAsync(TimeSpan.FromSeconds(15));
             if (!saved && !_stopRequested)
             {
-                AddLine("Restart canceled because the current game could not be saved", LogKind.Error);
+                _log.Add("Restart canceled because the current game could not be saved", LogKind.Error);
             }
             return saved;
         }
         catch (TimeoutException)
         {
-            AddLine("Timed out waiting for the current game to save", LogKind.Error);
+            _log.Add("Timed out waiting for the current game to save", LogKind.Error);
             return false;
         }
         finally
@@ -721,29 +667,17 @@ public partial class MainWindow : Window
             File.WriteAllText(game.Command.Environment[_paths.Restart.StatusVariable]!, status);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (IsFileError(exception))
         {
-            AddLine($"Couldn't report restart progress: {exception.Message}", LogKind.Warning);
+            _log.Add($"Couldn't report restart progress: {exception.Message}", LogKind.Warning);
             return false;
         }
     }
 
-    private async Task RunGameAsync(Command command, bool watches, double buildSeconds, RepoPaths paths, string configuration, string? saveFolder,
-        TaskCompletionSource<bool>? started = null)
+    private async Task RunGameAsync(PreparedGame next, LaunchSettings settings, string? saveFolder, TaskCompletionSource<bool>? started)
     {
-        // The game opens its window inside the Game tab's host, which must be on screen to have a handle to give.
-        bool embedded = EmbedBox.IsChecked == true;
-        if (embedded && GameHost.Container == IntPtr.Zero)
-        {
-            GameTab.IsChecked = true;
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-        }
-        embedded &= GameHost.Container != IntPtr.Zero;
-        if (embedded)
-        {
-            command = command with { Arguments = [.. command.Arguments, "--parent-window", GameHost.Container.ToString()] };
-        }
-
+        bool watches = settings.Watches;
+        var (command, embedded) = await EmbedAsync(next.Plan.Game);
         string statusFile = Path.Combine(_paths.GameFolder, "obj", $"restart-{Guid.NewGuid():N}.status");
         Directory.CreateDirectory(Path.GetDirectoryName(statusFile)!);
         command = command with
@@ -751,11 +685,11 @@ public partial class MainWindow : Window
             Environment = new Dictionary<string, string?>(command.Environment)
             {
                 [_paths.Restart.StatusVariable] = statusFile,
-                [_paths.Restart.SavesVariable] = saveFolder ?? paths.SaveFolder(configuration),
+                [_paths.Restart.SavesVariable] = saveFolder ?? next.Paths.SaveFolder(settings.Configuration),
                 [TaskbarGroup.Variable] = TaskbarGroup.Id(_paths.Profile),
             },
         };
-        AddLine($"> {command}", LogKind.Step);
+        _log.Add($"> {command}", LogKind.Step);
         int reportedError = 0;
         RunningProcess game;
         try
@@ -763,42 +697,31 @@ public partial class MainWindow : Window
             var clock = Stopwatch.StartNew();
             game = RunningProcess.Start(command, line =>
             {
-                var kind = Enqueue(line, watches ? $"[{clock.Elapsed.TotalSeconds,5:0.0}s] " : "");
-                // dotnet watch can stay alive after a build or its game has failed.
-                if (!watches && kind == LogKind.Error)
+                if (_log.AddOutput(line, watches ? $"[{clock.Elapsed.TotalSeconds,5:0.0}s] " : "") == LogKind.Error)
                 {
-                    Volatile.Write(ref reportedError, 1);
-                }
-                if (watches && kind == LogKind.Error)
-                {
-                    Dispatcher.InvokeAsync(() =>
+                    // dotnet watch can stay alive after a build or its game has failed, so its errors show at once.
+                    if (watches)
                     {
-                        if (!_busy && !_stopRequested && Reports(_game, statusFile))
+                        Dispatcher.InvokeAsync(() =>
                         {
-                            ShowGameError();
-                        }
-                    });
-                }
-                if (_paths.Restart.Parse(line) is { } load)
-                {
-                    Dispatcher.InvokeAsync(() => OnRestartRequested(statusFile, load));
-                }
-                if (_paths.Restart.ParseSaveResult(line) is { } saved)
-                {
-                    Dispatcher.InvokeAsync(() =>
+                            if (!_busy && !_stopRequested && Reports(_game, statusFile))
+                            {
+                                ShowGameError();
+                            }
+                        });
+                    }
+                    else
                     {
-                        if (Reports(_restartingGame, statusFile))
-                        {
-                            _restartSave?.TrySetResult(saved);
-                        }
-                    });
+                        Volatile.Write(ref reportedError, 1);
+                    }
                 }
+                OnGameLine(line, statusFile);
             });
         }
         catch (Win32Exception exception)
         {
-            AddLine($"Couldn't start {command.FileName}: {exception.Message}", LogKind.Error);
-            SetBusy(false, "Start failed");
+            _log.Add($"Couldn't start {command.FileName}: {exception.Message}", LogKind.Error);
+            SetBusy(false, "Start failed", failed: true);
             ShowGameError();
             return;
         }
@@ -807,7 +730,7 @@ public partial class MainWindow : Window
         _gameWatches = watches;
         _gameWindowShown = false;
         _gameView.Start();
-        _gameInRestartSlot = paths.RestartSlot;
+        _gameInRestartSlot = next.Paths.RestartSlot;
         SetBusy(false, watches ? "Hot reload running. Stop ends dotnet watch and the game." : "Game running");
 
         // dotnet watch starts the game as its own child, so only a direct run can be timed to its window.
@@ -815,7 +738,7 @@ public partial class MainWindow : Window
             : await game.WaitForWindowAsync(TimeSpan.FromSeconds(60), embedded ? () => GameHost.HasGame : null);
         if (windowSeconds is { } elapsed)
         {
-            AddLine($"Window after {elapsed:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + elapsed:0.0} s)", LogKind.Success);
+            _log.Add($"Window after {elapsed:0.0} s (build {next.BuildSeconds:0.0} s, total {next.BuildSeconds + elapsed:0.0} s)", LogKind.Success);
         }
         // dotnet watch's game can't be waited for, so a hot reload start counts once watch runs.
         started?.TrySetResult(watches || windowSeconds.HasValue);
@@ -829,26 +752,59 @@ public partial class MainWindow : Window
         {
             File.Delete(statusFile);
         }
-        catch (IOException)
+        catch (Exception exception) when (IsFileError(exception))
         {
         }
-        catch (UnauthorizedAccessException)
-        {
-        }
-        // A running game can return -1 on close. Before a window opens, or with a reported error, it still indicates failure.
         bool openedWindow = windowSeconds.HasValue || (_game == game && _gameWindowShown);
-        bool closedNormally = !watches && code == -1 && openedWindow && Volatile.Read(ref reportedError) == 0;
-        bool failed = code != 0 && !closedNormally;
+        bool failed = GameExit.Failed(code, watches, openedWindow, reportedError: Volatile.Read(ref reportedError) != 0);
         string exitMessage = $"{(watches ? "dotnet watch" : "Game")} exited with code {code}";
-        AddLine(exitMessage, failed ? LogKind.Error : LogKind.Step);
+        _log.Add(exitMessage, failed ? LogKind.Error : LogKind.Step);
         if (_game == game)
         {
             _game = null;
-            SetBusy(_busy, _busy ? StatusText.Text : failed ? exitMessage : "Ready");
+            SetBusy(_busy, _busy ? StatusText.Text : failed ? exitMessage : "Ready", failed: !_busy && !_stopRequested && failed);
             if (!_busy && !_stopRequested && failed)
             {
                 ShowGameError();
             }
+        }
+    }
+
+    // With Play in launcher on, the game opens its window inside the Game tab's host, which must be on screen to have
+    // a handle to give. Returns the command, with that handle when it is embedded.
+    private async Task<(Command Command, bool Embedded)> EmbedAsync(Command command)
+    {
+        if (!LaunchForm.EmbedsGame)
+        {
+            return (command, false);
+        }
+
+        if (GameHost.Container == IntPtr.Zero)
+        {
+            GameTab.IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        }
+        return GameHost.Container == IntPtr.Zero
+            ? (command, false)
+            : (command with { Arguments = [.. command.Arguments, "--parent-window", GameHost.Container.ToString()] }, true);
+    }
+
+    // Acts on the restart requests and save results in a line of the game's output. Called on a pool thread.
+    private void OnGameLine(string line, string statusFile)
+    {
+        if (_paths.Restart.Parse(line) is { } load)
+        {
+            Dispatcher.InvokeAsync(() => OnRestartRequested(statusFile, load));
+        }
+        if (_paths.Restart.ParseSaveResult(line) is { } saved)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (Reports(_restartingGame, statusFile))
+                {
+                    _restartSave?.TrySetResult(saved);
+                }
+            });
         }
     }
 
@@ -862,7 +818,7 @@ public partial class MainWindow : Window
                 return false;
             }
             showStep?.Invoke(step.Label);
-            AddLine($"{step.Label}: {step}", LogKind.Step);
+            _log.Add($"{step.Label}: {step}", LogKind.Step);
             RunningProcess running;
             try
             {
@@ -871,13 +827,13 @@ public partial class MainWindow : Window
                 {
                     if (!step.Quiet || LogLine.Classify(line) == LogKind.Warning)
                     {
-                        Enqueue(line);
+                        _log.AddOutput(line);
                     }
                 });
             }
             catch (Win32Exception exception)
             {
-                AddLine($"Couldn't start {step.FileName}: {exception.Message}", LogKind.Error);
+                _log.Add($"Couldn't start {step.FileName}: {exception.Message}", LogKind.Error);
                 return false;
             }
 
@@ -887,15 +843,15 @@ public partial class MainWindow : Window
             _step = null;
             if (_stopRequested)
             {
-                AddLine("Stopped", LogKind.Warning);
+                _log.Add("Stopped", LogKind.Warning);
                 return false;
             }
 
-            AddLine($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
+            _log.Add($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
 
             if (code != 0)
             {
-                AddLine($"{step.Label} failed with code {code}", step.Quiet ? LogKind.Warning : LogKind.Error);
+                _log.Add($"{step.Label} failed with code {code}", step.Quiet ? LogKind.Warning : LogKind.Error);
                 return false;
             }
 
@@ -922,34 +878,27 @@ public partial class MainWindow : Window
 
         _stopRequested = false;
         SetBusy(true, "Publishing");
-        AddLine("");
-        AddLine("Build exe", LogKind.Step);
+        _log.Add("");
+        _log.Add("Build exe", LogKind.Step);
 
         string status;
         try
         {
             status = await BuildExeAsync();
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception exception) when (IsRunError(exception))
         {
-            AddLine($"Couldn't build the exe: {exception.Message}", LogKind.Error);
+            _log.Add($"Couldn't build the exe: {exception.Message}", LogKind.Error);
             status = "Build exe failed";
         }
 
-        SetBusy(false, status);
+        SetBusy(false, status, failed: status is not ("Exe built" or "Stopped"));
     }
 
     // Publishes, smoke tests and zips. Returns the status to end on.
     private async Task<string> BuildExeAsync()
     {
-        string commit = await Task.Run(() =>
-        {
-            string hash = BuildStamp.Git(_paths.Root, "rev-parse", "--short", "HEAD").Trim();
-            bool dirty = BuildStamp.Git(_paths.Root, "status", "--porcelain").Trim().Length > 0;
-            return (hash == "" ? "nogit" : hash) + (dirty ? "-dirty" : "");
-        });
-        var plan = PublishPlan.Create(_paths, DateTime.Now, commit);
-
+        var plan = PublishPlan.Create(_paths, DateTime.Now, await CommitNameAsync());
         try
         {
             if (Directory.Exists(_paths.PublishFolder))
@@ -957,24 +906,24 @@ public partial class MainWindow : Window
                 Directory.Delete(_paths.PublishFolder, recursive: true);
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (IsFileError(exception))
         {
-            AddLine($"Couldn't clear {_paths.PublishFolder}. Is the published game running? {exception.Message}", LogKind.Error);
+            _log.Add($"Couldn't clear {_paths.PublishFolder}. Is the published game running? {exception.Message}", LogKind.Error);
             return "Build exe failed";
         }
 
         var time = Stopwatch.StartNew();
         if (!await RunStepsAsync([plan.Publish], null))
         {
-            return _stopRequested ? "Stopped" : "Build exe failed";
+            return StatusUnlessStopped("Build exe failed");
         }
 
-        AddLine($"Published in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
+        _log.Add($"Published in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
 
         SetBusy(true, "Smoke test");
         if (!await SmokeTestAsync(plan.SmokeTest))
         {
-            return _stopRequested ? "Stopped" : "Smoke test failed";
+            return StatusUnlessStopped("Smoke test failed");
         }
 
         SetBusy(true, "Zipping");
@@ -984,15 +933,23 @@ public partial class MainWindow : Window
             ZipFile.CreateFromDirectory(_paths.PublishFolder, plan.ZipPath, CompressionLevel.Optimal, includeBaseDirectory: true);
         });
         double megabytes = new FileInfo(plan.ZipPath).Length / (1024.0 * 1024.0);
-        AddLine($"Built {plan.ZipPath} ({megabytes:0} MB) in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
+        _log.Add($"Built {plan.ZipPath} ({megabytes:0} MB) in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
         return "Exe built";
     }
+
+    // The commit the build is from, marked dirty when there are uncommitted changes.
+    private Task<string> CommitNameAsync() => Task.Run(() =>
+    {
+        string hash = BuildStamp.Git(_paths.Root, "rev-parse", "--short", "HEAD").Trim();
+        bool dirty = BuildStamp.Git(_paths.Root, "status", "--porcelain").Trim().Length > 0;
+        return (hash == "" ? "nogit" : hash) + (dirty ? "-dirty" : "");
+    });
 
     // One hidden frame from the published exe. It must exit 0 within two minutes.
     private async Task<bool> SmokeTestAsync(Command command)
     {
-        AddLine($"{command.Label}: {command}", LogKind.Step);
-        var running = RunningProcess.Start(command, line => Enqueue(line));
+        _log.Add($"{command.Label}: {command}", LogKind.Step);
+        var running = RunningProcess.Start(command, line => _log.AddOutput(line));
         _step = running;
         var wait = running.WaitAsync();
         bool finished = await Task.WhenAny(wait, Task.Delay(TimeSpan.FromMinutes(2))) == wait;
@@ -1000,7 +957,7 @@ public partial class MainWindow : Window
         if (!finished)
         {
             running.Kill();
-            AddLine("Smoke test took over two minutes", LogKind.Error);
+            _log.Add("Smoke test took over two minutes", LogKind.Error);
             return false;
         }
 
@@ -1011,33 +968,12 @@ public partial class MainWindow : Window
 
         if (wait.Result != 0)
         {
-            AddLine($"Smoke test failed with code {wait.Result}", LogKind.Error);
+            _log.Add($"Smoke test failed with code {wait.Result}", LogKind.Error);
             return false;
         }
 
-        AddLine("Smoke test passed", LogKind.Success);
+        _log.Add("Smoke test passed", LogKind.Success);
         return true;
-    }
-
-    private void OnLauncherKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Tab || e.KeyboardDevice.Modifiers != ModifierKeys.None || OptionsTab.IsChecked == true)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        if (e.IsRepeat)
-        {
-            return;
-        }
-
-        bool showGame = PlayTab.IsChecked == true;
-        var tab = showGame ? GameTab : PlayTab;
-        // Keep the keyboard in the launcher so another Tab can switch back.
-        _keepLauncherFocus = showGame;
-        tab.IsChecked = true;
-        tab.Focus();
     }
 
     // § toggles Play and Stop. Text boxes take typed characters first, so § still types in them.
@@ -1046,11 +982,29 @@ public partial class MainWindow : Window
         if (e.Text == "§")
         {
             e.Handled = true;
-            if (StopButton.IsEnabled)
-                Stop(sender, e);
-            else if (PlayButton.IsEnabled)
-                Play(sender, e);
+            TogglePlay();
         }
+    }
+
+    // Ctrl+Tab goes from the Game tab to Play, and from any other tab to Game.
+    private void SwitchTab()
+    {
+        if (GameTab.IsChecked == true)
+        {
+            PlayTab.IsChecked = true;
+        }
+        else
+        {
+            GameTab.IsChecked = true;
+        }
+    }
+
+    private void TogglePlay()
+    {
+        if (StopButton.IsEnabled)
+            Stop(this, new RoutedEventArgs());
+        else if (PlayButton.IsEnabled)
+            StartPlay();
     }
 
     private async void Stop(object sender, RoutedEventArgs e) => await StopAsync();
@@ -1097,37 +1051,18 @@ public partial class MainWindow : Window
     private void ShowGameSpinner()
     {
         bool starting = _game is not null && (_gameWatches || !_gameWindowShown);
-        bool loading = EmbedBox.IsChecked == true && (_busy || starting) && !GameHost.HasGame;
-        if (loading && !_loadingTime.IsRunning)
-        {
-            _loadingTime.Restart();
-            UpdateLoadingTime();
-            _loadingTimer.Start();
-        }
-        else if (!loading && _loadingTime.IsRunning)
-        {
-            _loadingTimer.Stop();
-            _loadingTime.Reset();
-        }
-        GameLoading.Visibility = Shown(loading);
+        _spinner.Show(LaunchForm.EmbedsGame && (_busy || starting) && !GameHost.HasGame);
     }
 
-    private void UpdateLoadingTime() => GameLoadingTime.Text = $"{(int)_loadingTime.Elapsed.TotalSeconds} s";
-
-    // The toolbar's play icon is lit while a game runs.
+    // The title bar's Play/Stop switch fills Play while a game builds, starts or runs, and Stop while none does.
     private void ShowGamePlaying()
     {
-        if (_game is not null)
-        {
-            GamePlayButton.Foreground = (Brush)FindResource("AccentBrush");
-        }
-        else
-        {
-            GamePlayButton.ClearValue(ForegroundProperty);
-        }
+        bool playing = _busy || _game is not null;
+        GamePlayButton.Tag = playing;
+        GameStopButton.Tag = !playing;
     }
 
-    private void SetBusy(bool busy, string status)
+    private void SetBusy(bool busy, string status, bool failed = false)
     {
         _busy = busy;
         StatusText.Text = status;
@@ -1140,8 +1075,10 @@ public partial class MainWindow : Window
         ShowGamePlaying();
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
         Progress.IsIndeterminate = busy;
+        _taskbar.Show(busy, _game is not null, failed, status);
     }
 
+    // Leaves the Game tab for the log, with its errors shown.
     private void ShowGameError()
     {
         if (GameTab.IsChecked != true)
@@ -1150,161 +1087,10 @@ public partial class MainWindow : Window
         }
 
         PlayTab.IsChecked = true;
-        if (ErrorsFilter.IsChecked != true)
-        {
-            ErrorsFilter.IsChecked = true;
-            OnLogFilterChanged(ErrorsFilter, new RoutedEventArgs());
-        }
-        Dispatcher.InvokeAsync(Log.ScrollToEnd, DispatcherPriority.Loaded);
+        _log.ShowErrors();
     }
 
-    private LogKind Enqueue(string text, string prefix = "")
-    {
-        var kind = LogLine.Classify(text);
-        Write(new LogLine(prefix + text, kind));
-        if (!_lockHintShown && LogLine.IsLockedFile(text))
-        {
-            _lockHintShown = true;
-            AddLine(
-                "A running Super.Cook.Tool may be holding DLLs in super\\tools\\Super.Cook.Tool\\bin. Close it and build again.",
-                LogKind.Warning);
-        }
-        return kind;
-    }
-
-    private void AddLine(string text, LogKind kind = LogKind.Output) => Write(new LogLine(text, kind));
-
-    // In background mode the log also goes to standard output, for the test driving the launcher.
-    private void Write(LogLine line)
-    {
-        _pending.Enqueue(line);
-        _remoteLog?.Invoke(line.Text);
-        if (_background)
-        {
-            Console.Out.WriteLine(line.Text);
-            Console.Out.Flush();
-        }
-    }
-
-    private void FlushLog()
-    {
-        if (_pending.IsEmpty)
-        {
-            return;
-        }
-
-        bool atEnd = IsLogAtEnd();
-
-        // One paragraph per line: WPF only re-lays-out the new blocks, whereas one huge
-        // paragraph is re-measured in full on every change. Cap per tick to stay responsive.
-        var blocks = Log.Document.Blocks;
-        var batch = new List<Block>();
-        for (int i = 0; i < MaxLinesPerFlush && _pending.TryDequeue(out var line); i++)
-        {
-            var text = line.Text.Length > MaxLineLength ? line.Text[..MaxLineLength] + "…" : line.Text;
-            var run = new Run(text);
-            if (BrushFor(line.Kind) is { } brush)
-            {
-                run.Foreground = brush;
-            }
-
-            if (line.Kind == LogKind.Step)
-            {
-                run.FontWeight = FontWeights.SemiBold;
-            }
-
-            var block = new Paragraph(run) { Margin = new Thickness(0) };
-            _logHistory.Enqueue((line.Kind, block));
-            CountLogLine(line.Kind, 1);
-            if (IsLogKindVisible(line.Kind))
-            {
-                batch.Add(block);
-            }
-        }
-
-        blocks.AddRange(batch);
-        while (_logHistory.Count > MaxLogLines)
-        {
-            var (kind, block) = _logHistory.Dequeue();
-            CountLogLine(kind, -1);
-            if (IsLogKindVisible(kind))
-            {
-                blocks.Remove(block);
-            }
-        }
-
-        ShowLogCounts();
-        if (atEnd)
-        {
-            Log.ScrollToEnd();
-        }
-    }
-
-    private void CountLogLine(LogKind kind, int change)
-    {
-        if (kind == LogKind.Warning)
-        {
-            _warningLines += change;
-        }
-        else if (kind == LogKind.Error)
-        {
-            _errorLines += change;
-        }
-    }
-
-    // The number beside each filter's icon: the lines of its kind in the log, shown or not.
-    private void ShowLogCounts()
-    {
-        InfoCount.Text = (_logHistory.Count - _warningLines - _errorLines).ToString();
-        WarningsCount.Text = _warningLines.ToString();
-        ErrorsCount.Text = _errorLines.ToString();
-    }
-
-    private bool IsLogAtEnd() => Log.VerticalOffset + Log.ViewportHeight >= Log.ExtentHeight - 4;
-
-    private bool IsLogKindVisible(LogKind kind) => kind switch
-    {
-        LogKind.Warning => WarningsFilter.IsChecked == true,
-        LogKind.Error => ErrorsFilter.IsChecked == true,
-        _ => InfoFilter.IsChecked == true,
-    };
-
-    private void OnLogFilterChanged(object sender, RoutedEventArgs e)
-    {
-        bool atEnd = IsLogAtEnd();
-        double offset = Log.VerticalOffset;
-        var blocks = Log.Document.Blocks;
-        blocks.Clear();
-        blocks.AddRange(_logHistory.Where(entry => IsLogKindVisible(entry.Kind)).Select(entry => entry.Block));
-
-        if (atEnd)
-        {
-            Log.ScrollToEnd();
-        }
-        else
-        {
-            Log.ScrollToVerticalOffset(offset);
-        }
-    }
-
-    private Brush? BrushFor(LogKind kind) => kind switch
-    {
-        LogKind.Error => (Brush)FindResource("ErrorBrush"),
-        LogKind.Warning => (Brush)FindResource("WarningBrush"),
-        LogKind.Step => (Brush)FindResource("SecondaryTextBrush"),
-        LogKind.Success => (Brush)FindResource("SuccessBrush"),
-        _ => null,
-    };
-
-    private void ClearLog(object sender, RoutedEventArgs e)
-    {
-        _pending.Clear();
-        _logHistory.Clear();
-        _warningLines = 0;
-        _errorLines = 0;
-        ShowLogCounts();
-        Log.Document.Blocks.Clear();
-    }
+    private void ClearLog(object sender, RoutedEventArgs e) => _log.Clear();
 
     private void OpenLogs(object sender, RoutedEventArgs e) => OpenFolder(_paths.Logs);
 
@@ -1316,11 +1102,11 @@ public partial class MainWindow : Window
         string exe = _paths.PublishedExe;
         if (!File.Exists(exe))
         {
-            AddLine($"There's no {exe} yet. Build exe makes it.", LogKind.Error);
+            _log.Add($"There's no {exe} yet. Build exe makes it.", LogKind.Error);
             return;
         }
 
-        AddLine($"Run exe: {exe}", LogKind.Step);
+        _log.Add($"Run exe: {exe}", LogKind.Step);
         Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = _paths.PublishFolder });
     }
 
@@ -1348,54 +1134,5 @@ public partial class MainWindow : Window
         }
 
         base.OnClosing(e);
-    }
-
-    // Moves the window when the title bar's empty part is dragged. Double click maximizes.
-    private void DragWindow(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState != MouseButtonState.Pressed)
-        {
-            return;
-        }
-
-        if (e.ClickCount == 2)
-        {
-            ToggleMaximize(sender, e);
-            return;
-        }
-
-        if (WindowState == WindowState.Maximized)
-        {
-            RestoreUnderCursor(e);
-        }
-
-        DragMove();
-    }
-
-    // Restores a maximized window so it sits under the cursor, as the native title bar does.
-    private void RestoreUnderCursor(MouseButtonEventArgs e)
-    {
-        var position = e.GetPosition(this);
-        double ratio = position.X / ActualWidth;
-        var screen = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice.Transform(PointToScreen(position))
-            ?? PointToScreen(position);
-        WindowState = WindowState.Normal;
-        Left = screen.X - RestoreBounds.Width * ratio;
-        Top = screen.Y - 16;
-    }
-
-    private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
-    private void ToggleMaximize(object sender, RoutedEventArgs e) =>
-        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-
-    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
-
-    private void OnStateChanged(object? sender, EventArgs e)
-    {
-        // Segoe MDL2 Assets: E922 maximize, E923 restore. MaximizedBounds keeps a maximized window on the screen.
-        bool maximized = WindowState == WindowState.Maximized;
-        MaximizeButton.Content = maximized ? "" : "";
-        MaximizeButton.ToolTip = maximized ? "Restore" : "Maximize";
     }
 }

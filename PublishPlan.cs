@@ -11,14 +11,13 @@ public sealed class PublishPlan
 
     public static PublishPlan Create(RepoPaths paths, DateTime date, string commit)
     {
-        string exe = paths.PublishedExe;
         return new PublishPlan
         {
             Publish = LaunchPlan.Dotnet(paths, "Publish",
                 ["publish", paths.GameFolder, "-c", "Release", "-r", "win-x64", "--self-contained", "-o", paths.PublishFolder, "-nologo", "-v:q"]),
             SmokeTest = new Command(
                 "Smoke test",
-                exe,
+                paths.PublishedExe,
                 [.. paths.Profile.SmokeArguments.Select(argument => argument.Replace("{dist}", paths.Dist))],
                 new Dictionary<string, string?>(),
                 paths.PublishFolder),

@@ -127,22 +127,10 @@ public class GameArgumentsTests
     [Fact]
     public void Starts_Load_From_Launcher_Json()
     {
-        string root = Path.Combine(Path.GetTempPath(), $"launcher-starts-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName),
-                """{ "name": "Game", "gameProject": "src/Game.csproj", "starts": { "quickStart": [], "quickload": ["--quickload"] } }""");
+        var starts = TestGame.Load("""{ "name": "Game", "gameProject": "src/Game.csproj", "starts": { "quickStart": [], "quickload": ["--quickload"] } }""").Starts!;
 
-            var starts = GameProfile.Load(root).Starts!;
-
-            Assert.False(starts.Has(StartKind.Normal));
-            Assert.True(starts.Has(StartKind.QuickStart));
-            Assert.Equal(["--quickload"], starts.Quickload);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.False(starts.Has(StartKind.Normal));
+        Assert.True(starts.Has(StartKind.QuickStart));
+        Assert.Equal(["--quickload"], starts.Quickload!);
     }
 }

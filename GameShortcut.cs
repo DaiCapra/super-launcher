@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
-// A child window in another process receives its own keyboard input, outside WPF's routed events.
+// Routes the launcher's shortcuts even while the Game tab's native child window owns keyboard focus or is closing:
+// § toggles Play and Stop on the Game tab, and Ctrl+Tab switches tabs anywhere in the launcher.
 internal sealed class GameShortcut : IDisposable
 {
     private const int KeyboardHook = 13;
@@ -12,22 +14,33 @@ internal sealed class GameShortcut : IDisposable
     private const int KeyUp = 0x101;
     private const int SystemKeyDown = 0x104;
     private const int SystemKeyUp = 0x105;
+    private const int TabKey = 0x09;
+    private const int ShiftKey = 0x10;
+    private const int ControlKey = 0x11;
+    private const int AltKey = 0x12;
+    private const int ShiftBit = 1;
+    private const int ControlBit = 2;
+    private const int AltBit = 4;
     private readonly MainWindow _window;
     private readonly Func<bool> _enabled;
-    private readonly Action _stop;
     private readonly HookProc _callback;
     private readonly IntPtr _hook;
-    private bool _consumed;
+    private readonly Shortcut _togglePlay;
+    private readonly Shortcut _switchTab;
+    private short _sectionScan;
 
-    public GameShortcut(MainWindow window, Func<bool> enabled, Action stop)
+    public GameShortcut(MainWindow window, Func<bool> enabled, Action togglePlay, Action switchTab)
     {
         _window = window;
         _enabled = enabled;
-        _stop = stop;
+        _togglePlay = new Shortcut(window, SectionFires, togglePlay, repeats: false);
+        _switchTab = new Shortcut(window, TabFires, switchTab, repeats: true);
         _callback = HandleKey;
         _hook = SetWindowsHookEx(KeyboardHook, _callback, GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero)
+        {
             throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
     }
 
     private IntPtr HandleKey(int code, IntPtr message, IntPtr data)
@@ -36,46 +49,75 @@ internal sealed class GameShortcut : IDisposable
         {
             int kind = message.ToInt32();
             int key = Marshal.ReadInt32(data);
-            short shortcut = VkKeyScanEx('§', GetKeyboardLayout(0));
-            if (shortcut != -1 && key == (shortcut & 0xff))
+            bool down = kind == KeyDown || kind == SystemKeyDown;
+            bool up = kind == KeyUp || kind == SystemKeyUp;
+            _sectionScan = VkKeyScanEx('§', GetKeyboardLayout(0));
+            bool section = _sectionScan != -1 && key == (_sectionScan & 0xff);
+            if (_switchTab.Handle(key == TabKey, down, up) || _togglePlay.Handle(section, down, up))
             {
-                if ((kind == KeyUp || kind == SystemKeyUp) && _consumed)
-                {
-                    _consumed = false;
-                    return (IntPtr)1;
-                }
-                if ((kind == KeyDown || kind == SystemKeyDown) && (_consumed ||
-                    (GetForegroundWindow() == new WindowInteropHelper(_window).Handle && _enabled() && ModifiersMatch(shortcut))))
-                {
-                    if (!_consumed)
-                    {
-                        _consumed = true;
-                        _window.Dispatcher.BeginInvoke(_stop);
-                    }
-                    return (IntPtr)1;
-                }
+                return (IntPtr)1;
             }
         }
         return CallNextHookEx(_hook, code, message, data);
     }
 
+    // § toggles Play only on the Game tab, with the layout's own modifiers.
+    private bool SectionFires() => LauncherInFront() && _enabled() && ModifiersMatch(_sectionScan);
+
+    private bool TabFires() => Down(ControlKey) && LauncherInFront();
+
     private static bool ModifiersMatch(short shortcut)
     {
         int modifiers = (shortcut >> 8) & 7;
-        return Down(0x10) == ((modifiers & 1) != 0)
-            && Down(0x11) == ((modifiers & 2) != 0)
-            && Down(0x12) == ((modifiers & 4) != 0);
+        return Down(ShiftKey) == ((modifiers & ShiftBit) != 0)
+            && Down(ControlKey) == ((modifiers & ControlBit) != 0)
+            && Down(AltKey) == ((modifiers & AltBit) != 0);
     }
 
+    // One shortcut's swallow state: a firing key-down is swallowed and its action posted to the UI thread once;
+    // while the key is held, auto-repeat key-downs are swallowed too (and fire again if repeats), and the key-up is swallowed.
+    private sealed class Shortcut(MainWindow window, Func<bool> fires, Action action, bool repeats)
+    {
+        private bool _consumed;
+
+        // Returns true when the key event is swallowed.
+        public bool Handle(bool matches, bool down, bool up)
+        {
+            if (!matches)
+            {
+                return false;
+            }
+            if (up && _consumed)
+            {
+                _consumed = false;
+                return true;
+            }
+            if (!down)
+            {
+                return false;
+            }
+            if (_consumed && !repeats)
+            {
+                return true;
+            }
+            if (!fires())
+            {
+                return _consumed;
+            }
+            _consumed = true;
+            window.Dispatcher.BeginInvoke(action);
+            return true;
+        }
+    }
+
+    private bool LauncherInFront() => GetForegroundWindow() == new WindowInteropHelper(_window).Handle;
     private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     public void Dispose() => UnhookWindowsHookEx(_hook);
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int id, HookProc callback, IntPtr module, uint thread);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanEx(char character, IntPtr layout);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
 }

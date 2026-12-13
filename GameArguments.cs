@@ -21,26 +21,9 @@ public static class GameArguments
             arguments.AddRange(starts.Arguments(kind) ?? []);
         }
 
-        if (!string.IsNullOrWhiteSpace(settings.Seed))
-        {
-            arguments.Add("--seed");
-            arguments.Add(settings.Seed.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(settings.Graphics))
-        {
-            arguments.Add("--graphics");
-            var profile = settings.Graphics.Trim();
-            arguments.Add(repoRoot != null && profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFullPath(profile, repoRoot)
-                : profile);
-        }
-
-        if (!string.IsNullOrWhiteSpace(settings.DebugChannels))
-        {
-            arguments.Add("--debug");
-            arguments.Add(settings.DebugChannels.Trim());
-        }
+        arguments.AddRange(Option("--seed", settings.Seed));
+        arguments.AddRange(Option("--graphics", GraphicsProfile(settings.Graphics.Trim(), repoRoot)));
+        arguments.AddRange(Option("--debug", settings.DebugChannels));
 
         if (game?.Configuration(settings.ConfigurationName) is { } configuration)
         {
@@ -50,6 +33,13 @@ public static class GameArguments
         arguments.AddRange(Split(settings.ExtraArgs));
         return arguments;
     }
+
+    // The flag and the trimmed value, or nothing for a blank value.
+    private static string[] Option(string flag, string value) => string.IsNullOrWhiteSpace(value) ? [] : [flag, value.Trim()];
+
+    // A graphics profile given as a JSON file is a path from the repo's root.
+    private static string GraphicsProfile(string profile, string? repoRoot) =>
+        repoRoot != null && profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(profile, repoRoot) : profile;
 
     // Splits on spaces, keeping "quoted parts" together.
     public static List<string> Split(string text)

@@ -22,14 +22,8 @@ public static class BuildStamp
         return Combine(head.GetAwaiter().GetResult(), status.GetAwaiter().GetResult(), files);
     }
 
-    public static string Combine(string head, string status, IEnumerable<(string Path, long Ticks)> files)
-    {
-        var lines = new List<string>();
-        lines.AddRange(Lines(head));
-        lines.AddRange(Lines(status));
-        lines.AddRange(files.Select(file => $"{file.Path} {file.Ticks}"));
-        return string.Join("\n", lines);
-    }
+    public static string Combine(string head, string status, IEnumerable<(string Path, long Ticks)> files) =>
+        string.Join("\n", Lines(head).Concat(Lines(status)).Concat(files.Select(file => $"{file.Path} {file.Ticks}")));
 
     // The entries of git status --porcelain -z, a line each, with the file's write time and size after it. The status
     // alone stays the same when a file that is already modified is edited again.
@@ -62,36 +56,19 @@ public static class BuildStamp
     {
         // The listing holds each file's time and size, so a file that goes while this runs (an editor's temporary
         // one) isn't looked at again.
-        var files = new List<FileInfo>();
-        foreach (string folder in folders)
-        {
-            AddFiles(new DirectoryInfo(folder), files);
-        }
-
-        var lines = files
+        var lines = folders
+            .SelectMany(folder => Files(new DirectoryInfo(folder)))
             .Select(info => $"{Path.GetRelativePath(root, info.FullName)}|{TimeAndSize(info)}")
             .Order(StringComparer.Ordinal);
-        string text = string.Join("\n", extra.Concat(lines));
-        return Hash(text);
+        return Hash(string.Join("\n", extra.Concat(lines)));
     }
 
-    private static void AddFiles(DirectoryInfo folder, List<FileInfo> files)
-    {
-        if (!folder.Exists)
-        {
-            return;
-        }
+    private static IEnumerable<FileInfo> Files(DirectoryInfo folder) => folder.Exists
+        ? folder.EnumerateFiles().Concat(folder.EnumerateDirectories().Where(child => !IsBuildOutput(child.Name)).SelectMany(Files))
+        : [];
 
-        files.AddRange(folder.EnumerateFiles());
-
-        foreach (var child in folder.EnumerateDirectories())
-        {
-            if (!child.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) && !child.Name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-            {
-                AddFiles(child, files);
-            }
-        }
-    }
+    private static bool IsBuildOutput(string name) =>
+        name.Equals("bin", StringComparison.OrdinalIgnoreCase) || name.Equals("obj", StringComparison.OrdinalIgnoreCase);
 
     public static string Read(string file) => File.Exists(file) ? File.ReadAllText(file) : "";
 
@@ -106,19 +83,12 @@ public static class BuildStamp
 
     internal static string Git(string folder, params string[] arguments)
     {
-        var start = new ProcessStartInfo("git")
+        var start = new ProcessStartInfo("git", ["-C", folder, .. arguments])
         {
             RedirectStandardOutput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        start.ArgumentList.Add("-C");
-        start.ArgumentList.Add(folder);
-        foreach (string argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
         using var git = Process.Start(start)!;
         string output = git.StandardOutput.ReadToEnd();
         git.WaitForExit();

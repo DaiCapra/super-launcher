@@ -5,71 +5,50 @@ public class SettingsAndPathsTests
     [Fact]
     public void Settings_Round_Trip()
     {
-        string file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "settings.json");
-        try
+        using var temp = new TempFolder();
+        // In a folder that doesn't exist yet: Save makes it.
+        string file = Path.Combine(temp.Root, "Trains", "settings.json");
+        new LaunchSettings
         {
-            new LaunchSettings
-            {
-                Mode = LaunchMode.LoadSave,
-                Seed = "7",
-                TieredJit = false,
-                ExtraArgs = "--stats",
-                ShowLogInfo = false,
-                ShowLogWarnings = false,
-                ShowLogErrors = false,
-            }.Save(file);
+            Mode = LaunchMode.LoadSave,
+            Seed = "7",
+            TieredJit = false,
+            ExtraArgs = "--stats",
+            ShowLogInfo = false,
+            ShowLogWarnings = false,
+            ShowLogErrors = false,
+        }.Save(file);
 
-            var loaded = LaunchSettings.Load(file);
+        var loaded = LaunchSettings.Load(file);
 
-            Assert.Equal(LaunchMode.LoadSave, loaded.Mode);
-            Assert.Equal("7", loaded.Seed);
-            Assert.False(loaded.TieredJit);
-            Assert.Equal("--stats", loaded.ExtraArgs);
-            Assert.False(loaded.ShowLogInfo);
-            Assert.False(loaded.ShowLogWarnings);
-            Assert.False(loaded.ShowLogErrors);
-        }
-        finally
-        {
-            Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
-        }
+        Assert.Equal(LaunchMode.LoadSave, loaded.Mode);
+        Assert.Equal("7", loaded.Seed);
+        Assert.False(loaded.TieredJit);
+        Assert.Equal("--stats", loaded.ExtraArgs);
+        Assert.False(loaded.ShowLogInfo);
+        Assert.False(loaded.ShowLogWarnings);
+        Assert.False(loaded.ShowLogErrors);
     }
 
     [Fact]
     public void Settings_Without_Log_Filters_Show_All_Levels()
     {
-        string file = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(file, """{"Seed":"7"}""");
+        using var temp = new TempFolder();
 
-            var loaded = LaunchSettings.Load(file);
+        var loaded = LaunchSettings.Load(temp.Write("settings.json", """{"Seed":"7"}"""));
 
-            Assert.Equal("7", loaded.Seed);
-            Assert.True(loaded.ShowLogInfo);
-            Assert.True(loaded.ShowLogWarnings);
-            Assert.True(loaded.ShowLogErrors);
-        }
-        finally
-        {
-            File.Delete(file);
-        }
+        Assert.Equal("7", loaded.Seed);
+        Assert.True(loaded.ShowLogInfo);
+        Assert.True(loaded.ShowLogWarnings);
+        Assert.True(loaded.ShowLogErrors);
     }
 
     [Fact]
     public void Broken_Settings_Give_Defaults()
     {
-        string file = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(file, "{ not json");
+        using var temp = new TempFolder();
 
-            Assert.Equal(LaunchMode.Run, LaunchSettings.Load(file).Mode);
-        }
-        finally
-        {
-            File.Delete(file);
-        }
+        Assert.Equal(LaunchMode.Run, LaunchSettings.Load(temp.Write("settings.json", "{ not json")).Mode);
     }
 
     [Fact]
@@ -92,130 +71,73 @@ public class SettingsAndPathsTests
     [Fact]
     public void Find_Walks_Up_To_The_Repo()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        string deep = Path.Combine(root, "launcher", "bin", "Debug");
-        try
-        {
-            Directory.CreateDirectory(deep);
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), "{}");
+        using var repo = new TempFolder();
+        repo.Write(GameProfile.FileName, "{}");
+        string deep = Directory.CreateDirectory(Path.Combine(repo.Root, "launcher", "bin", "Debug")).FullName;
 
-            Assert.Equal(root, RepoPaths.FindRoot(deep));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(repo.Root, RepoPaths.FindRoot(deep));
     }
 
     [Fact]
     public void Profile_Needs_A_Name_And_Game_Project()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        try
-        {
-            Directory.CreateDirectory(root);
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), "{ \"name\": \"X\" }");
-
-            Assert.ThrowsAny<System.Text.Json.JsonException>(() => GameProfile.Load(root));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("{ \"name\": \"X\" }"));
     }
 
     [Fact]
     public void Profile_Reads_Configurations()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
-                { "name": "X", "gameProject": "x.csproj",
-                  "configurations": [ { "name": "Lake", "description": "Water", "arguments": ["--scenario", "lake"], "mode": "Run", "seed": "42" } ] }
-                """);
+        var configuration = Assert.Single(TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj",
+              "configurations": [ { "name": "Lake", "description": "Water", "arguments": ["--scenario", "lake"], "mode": "Run", "seed": "42" } ] }
+            """).Configurations);
 
-            var configuration = Assert.Single(GameProfile.Load(root).Configurations);
-
-            Assert.Equal("Lake", configuration.Name);
-            Assert.Equal(["--scenario", "lake"], configuration.Arguments);
-            Assert.Equal(LaunchMode.Run, configuration.Mode);
-            Assert.Equal("42", configuration.Seed);
-            Assert.Null(configuration.Release);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal("Lake", configuration.Name);
+        Assert.Equal(["--scenario", "lake"], configuration.Arguments);
+        Assert.Equal(LaunchMode.Run, configuration.Mode);
+        Assert.Equal("42", configuration.Seed);
+        Assert.Null(configuration.Release);
     }
 
     [Fact]
     public void Profile_Reads_Settings_Tabs()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
-                { "name": "X", "gameProject": "x.csproj",
-                  "settings": {
-                    "tabs": [ { "name": "Game", "file": "game.json" }, { "name": "Dev", "file": "dev.json", "overrides": "game.json" } ],
-                    "choices": { "level": ["Low", "High"], "audio.mode": ["Mono"] } } }
-                """);
+        var settings = TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj",
+              "settings": {
+                "tabs": [ { "name": "Game", "file": "game.json", "tips": { "level": "How fine.", "audio.mode": "Channels." } }, { "name": "Dev", "file": "dev.json", "overrides": "game.json" } ],
+                "choices": { "level": ["Low", "High"], "audio.mode": ["Mono"] } } }
+            """).Settings!;
 
-            var settings = GameProfile.Load(root).Settings!;
-
-            Assert.Equal([SettingsPages.File, SettingsPages.Overrides], settings.Tabs.Select(tab => tab.ResolvedKind));
-            Assert.Equal(["Low", "High"], settings.ChoicesFor("graphics.level"));
-            Assert.Equal(["Mono"], settings.ChoicesFor("audio.mode"));
-            Assert.Null(settings.ChoicesFor("video.mode"));
-            Assert.True(settings.IsHidden("kind"));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal([SettingsPages.File, SettingsPages.Overrides], settings.Tabs.Select(tab => tab.ResolvedKind));
+        Assert.Equal(["Low", "High"], settings.ChoicesFor("graphics.level")!);
+        Assert.Equal(["Mono"], settings.ChoicesFor("audio.mode")!);
+        Assert.Null(settings.ChoicesFor("video.mode"));
+        Assert.True(settings.IsHidden("kind"));
+        Assert.Equal("How fine.", settings.Tabs[0].TipFor("graphics.level"));
+        Assert.Equal("Channels.", settings.Tabs[0].TipFor("audio.mode"));
+        Assert.Null(settings.Tabs[0].TipFor("video.mode"));
+        Assert.Null(settings.Tabs[1].TipFor("graphics.level"));
     }
 
     [Fact]
     public void Profile_Refuses_A_Settings_Tab_Without_A_File()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
-                { "name": "X", "gameProject": "x.csproj", "settings": { "tabs": [ { "name": "Game" } ] } }
-                """);
+        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj", "settings": { "tabs": [ { "name": "Game" } ] } }
+            """));
 
-            var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => GameProfile.Load(root));
-            Assert.Contains("every settings tab needs", error.Message);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Contains("every settings tab needs", error.Message);
     }
 
     [Fact]
     public void Profile_Refuses_Two_Configurations_With_One_Name()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
-                { "name": "X", "gameProject": "x.csproj", "configurations": [ { "name": "Lake" }, { "name": "Lake" } ] }
-                """);
+        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj", "configurations": [ { "name": "Lake" }, { "name": "Lake" } ] }
+            """));
 
-            var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => GameProfile.Load(root));
-            Assert.Contains("two configurations are named \"Lake\"", error.Message);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Contains("two configurations are named \"Lake\"", error.Message);
     }
 
     [Fact]

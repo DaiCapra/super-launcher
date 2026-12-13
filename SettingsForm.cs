@@ -1,22 +1,21 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Super.Launcher;
 
 // The fields of a settings file as a form: a checkbox for a bool, a text box for a number or string (a dropdown when
-// launcher.json lists its choices), a swatch for a colour, a row of swatches for an array of colours,
-// JSON text for any other array, and a header that
+// launcher.json lists its choices), a swatch for a colour, a row of swatches for an array of colours, a row of number
+// boxes for a vector (two to four numbers), JSON text for any other array, and a header that
 // opens and closes for an object, with a checkbox that turns every on/off field under it on or off. Values are read and
-// written through get and set, so a page decides where they go.
-internal sealed class SettingsForm
+// written through get and set, so a page decides where they go. The editors are in SettingsForm.Editors.cs.
+internal sealed partial class SettingsForm
 {
     private const double LabelWidth = 280;
     private const double Indent = 16;
-    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     private readonly SettingsProfile _profile;
     private readonly Func<string, JsonNode?> _get;
@@ -43,6 +42,9 @@ internal sealed class SettingsForm
 
     // Open groups by path, kept across rebuilds.
     public HashSet<string> Expanded { get; set; } = [];
+
+    // What a field or group does, by path, shown over its path when the pointer rests on its name.
+    public Func<string, string?> Tip { get; init; } = _ => null;
 
     // Called for each field row as it's made, to add to it (the overrides page adds a reset button).
     public Action<FieldRow>? RowAdded { get; set; }
@@ -98,6 +100,8 @@ internal sealed class SettingsForm
         }
     }
 
+    private Brush Brush(string key) => _resources.ThemeBrush(key);
+
     private void AddFields(Panel parent, JsonObject shape, string prefix, int depth)
     {
         foreach (var (key, value) in shape)
@@ -127,8 +131,8 @@ internal sealed class SettingsForm
     private void AddGroup(Panel parent, JsonObject shape, string path, int depth)
     {
         var chevron = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10, Width = 16, VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = SettingsPath.Label(SettingsPath.Key(path)), FontWeight = FontWeights.SemiBold, ToolTip = path,
-            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var label = NameLabel(path);
+        label.FontWeight = FontWeights.SemiBold;
         var title = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
         title.Children.Add(chevron);
         title.Children.Add(label);
@@ -177,6 +181,44 @@ internal sealed class SettingsForm
         AddFields(children, shape, path, depth + 1);
     }
 
+    private FieldRow MakeRow(string path, JsonNode? shape, int depth)
+    {
+        var grid = Columns(depth);
+        grid.Margin = new Thickness(0, 2, 0, 2);
+        var label = NameLabel(path);
+        label.Margin = new Thickness(0, 0, 10, 0);
+        label.Foreground = Brush("SecondaryTextBrush");
+        var trailing = TrailingPanel();
+        var row = new FieldRow(path, grid, label, trailing, $"{label.Text} {path}".ToLowerInvariant());
+        var editor = MakeEditor(row, shape);
+        Grid.SetColumn(editor, 1);
+        grid.Children.Add(label);
+        grid.Children.Add(editor);
+        grid.Children.Add(trailing);
+        _rows.Add(row);
+        RowAdded?.Invoke(row);
+        return row;
+    }
+
+    // A field's or group's name. Its tooltip is what it does, when the tab says, over its path, and stays up while the
+    // pointer rests there.
+    private TextBlock NameLabel(string path)
+    {
+        var label = new TextBlock { Text = SettingsPath.Label(SettingsPath.Key(path)), VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = path };
+        if (Tip(path) is { } tip)
+        {
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
+            text.Inlines.Add(tip);
+            text.Inlines.Add(new LineBreak());
+            text.Inlines.Add(new Run(path) { Foreground = Brush("SecondaryTextBrush") });
+            label.ToolTip = text;
+            ToolTipService.SetShowDuration(label, int.MaxValue);
+        }
+
+        return label;
+    }
+
     private static Grid Columns(int depth)
     {
         var grid = new Grid();
@@ -217,224 +259,6 @@ internal sealed class SettingsForm
         }
     }
 
-    private FieldRow MakeRow(string path, JsonNode? shape, int depth)
-    {
-        var grid = Columns(depth);
-        grid.Margin = new Thickness(0, 2, 0, 2);
-        var label = new TextBlock
-        {
-            Text = SettingsPath.Label(SettingsPath.Key(path)),
-            ToolTip = path,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 0, 10, 0),
-            Foreground = (Brush)_resources.FindResource("SecondaryTextBrush"),
-        };
-        var trailing = TrailingPanel();
-        var row = new FieldRow(path, grid, label, trailing, $"{label.Text} {path}".ToLowerInvariant());
-        var editor = MakeEditor(row, shape);
-        Grid.SetColumn(editor, 1);
-        grid.Children.Add(label);
-        grid.Children.Add(editor);
-        grid.Children.Add(trailing);
-        _rows.Add(row);
-        RowAdded?.Invoke(row);
-        return row;
-    }
-
-    private FrameworkElement MakeEditor(FieldRow row, JsonNode? shape)
-    {
-        string path = row.Path;
-        if (SettingsDocument.IsColor(shape))
-        {
-            return ColorEditor(row);
-        }
-
-        if (SettingsDocument.IsPalette(shape))
-        {
-            return PaletteEditor(row);
-        }
-
-        switch (shape?.GetValueKind())
-        {
-            case JsonValueKind.True or JsonValueKind.False:
-            {
-                var box = new CheckBox { VerticalAlignment = VerticalAlignment.Center };
-                box.Checked += (_, _) => Commit(row, JsonValue.Create(true));
-                box.Unchecked += (_, _) => Commit(row, JsonValue.Create(false));
-                row.IsToggle = true;
-                row.Refresh = () => Quietly(row, () => box.IsChecked = IsOn(path));
-                return box;
-            }
-            case JsonValueKind.Number:
-            {
-                var box = new TextBox { Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-                box.TextChanged += (_, _) => Commit(row, box, SettingsDocument.Number(box.Text, _get(path)));
-                row.Refresh = () => Quietly(row, () => box.Text = _get(path)?.ToJsonString() ?? "");
-                return box;
-            }
-            case JsonValueKind.String when _profile.ChoicesFor(path) is { } choices:
-            {
-                var box = new ComboBox { Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
-                box.SelectionChanged += (_, _) =>
-                {
-                    if (box.SelectedItem is string choice)
-                    {
-                        Commit(row, JsonValue.Create(choice));
-                    }
-                };
-                row.Refresh = () => Quietly(row, () =>
-                {
-                    string current = _get(path) is JsonValue value && value.TryGetValue(out string? text) ? text : "";
-                    box.ItemsSource = choices.Contains(current) ? choices : [current, .. choices];
-                    box.SelectedItem = current;
-                });
-                return box;
-            }
-            case JsonValueKind.String:
-            {
-                var box = new TextBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
-                box.TextChanged += (_, _) => Commit(row, JsonValue.Create(box.Text));
-                row.Refresh = () => Quietly(row, () => box.Text = _get(path) is JsonValue value && value.TryGetValue(out string? text) ? text : "");
-                return box;
-            }
-            default:
-            {
-                // Arrays and nulls: the JSON itself.
-                var box = new TextBox
-                {
-                    Width = 480,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    AcceptsReturn = true,
-                    TextWrapping = TextWrapping.NoWrap,
-                    MaxHeight = 220,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    FontFamily = (FontFamily)_resources.FindResource("MonoFont"),
-                    FontSize = 12,
-                };
-                box.TextChanged += (_, _) => Commit(row, box, ParseJson(box.Text), allowNull: box.Text.Trim() == "null");
-                row.Refresh = () => Quietly(row, () => box.Text = _get(path)?.ToJsonString(Indented) ?? "null");
-                return box;
-            }
-        }
-    }
-
-    // One swatch, which opens the picker.
-    private FrameworkElement ColorEditor(FieldRow row)
-    {
-        string path = row.Path;
-        var holder = new ContentControl { HorizontalAlignment = HorizontalAlignment.Left };
-        row.Refresh = () =>
-        {
-            _picker.Close();
-            holder.Content = Swatch(_get(path) as JsonObject, swatch =>
-            {
-                if (_get(path) is JsonObject color)
-                {
-                    // The swatch stays, since the picker hangs from it.
-                    _picker.Open(swatch, color, picked =>
-                    {
-                        Commit(row, picked);
-                        Show(swatch, picked);
-                    });
-                }
-            });
-        };
-        return holder;
-    }
-
-    // An array of colours as swatches: each opens the picker, which can remove it (but not the last), and + adds one.
-    private FrameworkElement PaletteEditor(FieldRow row)
-    {
-        string path = row.Path;
-        var panel = new WrapPanel { MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left };
-        JsonArray Colors() => _get(path)?.DeepClone() as JsonArray ?? [];
-
-        void Pick(Border swatch, int index)
-        {
-            if (Colors() is not { } colors || index >= colors.Count || colors[index] is not JsonObject color)
-            {
-                return;
-            }
-
-            _picker.Open(swatch, color, picked =>
-            {
-                // The swatch stays, since the picker hangs from it.
-                var edited = Colors();
-                edited[index] = picked;
-                Commit(row, edited);
-                Show(swatch, picked);
-            }, colors.Count < 2 ? null : () =>
-            {
-                var edited = Colors();
-                edited.RemoveAt(index);
-                Commit(row, edited);
-                row.Refresh();
-            });
-        }
-
-        row.Refresh = () =>
-        {
-            _picker.Close();
-            panel.Children.Clear();
-            var colors = Colors();
-            for (int i = 0; i < colors.Count; i++)
-            {
-                int index = i;
-                panel.Children.Add(Swatch(colors[i] as JsonObject, swatch => Pick(swatch, index)));
-            }
-
-            var add = new Button { Content = "+", Padding = new Thickness(7, 0, 7, 1), MinWidth = 0, Height = 22, Margin = new Thickness(0, 2, 0, 2),
-                ToolTip = "Add a colour" };
-            add.Click += (_, _) =>
-            {
-                var edited = Colors();
-                edited.Add(edited.Count > 0 ? edited[^1]?.DeepClone() : JsonNode.Parse("""{ "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }"""));
-                Commit(row, edited);
-                row.Refresh();
-                Pick((Border)panel.Children[edited.Count - 1], edited.Count - 1);
-            };
-            panel.Children.Add(add);
-        };
-        return panel;
-    }
-
-    // A colour's swatch, with its hex as the tooltip. Clicking it calls clicked with the swatch.
-    private Border Swatch(JsonObject? color, Action<Border> clicked)
-    {
-        var swatch = new Border
-        {
-            Width = 22,
-            Height = 22,
-            CornerRadius = new CornerRadius(3),
-            BorderThickness = new Thickness(1),
-            BorderBrush = (Brush)_resources.FindResource("FieldBorderBrush"),
-            Margin = new Thickness(0, 2, 6, 2),
-            Cursor = Cursors.Hand,
-        };
-        Show(swatch, color);
-        swatch.MouseLeftButtonUp += (_, _) => clicked(swatch);
-        return swatch;
-    }
-
-    private static void Show(Border swatch, JsonObject? color)
-    {
-        swatch.Background = ColorPicker.Brush(color);
-        swatch.ToolTip = ColorPicker.Hex(color);
-    }
-
-    private static JsonNode? ParseJson(string text)
-    {
-        try
-        {
-            return JsonNode.Parse(text);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private void Commit(FieldRow row, JsonNode? value)
     {
         if (!row.Refreshing)
@@ -451,54 +275,11 @@ internal sealed class SettingsForm
     private void Commit(FieldRow row, TextBox box, JsonNode? value, bool allowNull = false)
     {
         bool valid = value is not null || allowNull;
-        box.BorderBrush = valid ? (Brush)_resources.FindResource("FieldBorderBrush") : (Brush)_resources.FindResource("ErrorBrush");
+        box.BorderBrush = Brush(valid ? "FieldBorderBrush" : "ErrorBrush");
         box.ToolTip = valid ? null : "Not a valid value: it isn't saved.";
         if (valid)
         {
             Commit(row, value);
         }
     }
-
-    private static void Quietly(FieldRow row, Action show)
-    {
-        row.Refreshing = true;
-        try
-        {
-            show();
-        }
-        finally
-        {
-            row.Refreshing = false;
-        }
-    }
-
-}
-
-// An object's header and the fields under it, inner groups' included, with a panel after the header for page-specific
-// buttons.
-internal sealed class GroupRow(string path, FrameworkElement element, TextBlock label, StackPanel trailing, CheckBox toggle, Action<bool> setOpen)
-{
-    public string Path { get; } = path;
-    public FrameworkElement Element { get; } = element;
-    public TextBlock Label { get; } = label;
-    public StackPanel Trailing { get; } = trailing;
-    public CheckBox Toggle { get; } = toggle;
-    public List<FieldRow> Rows { get; } = [];
-    public void SetOpen(bool open) => setOpen(open);
-}
-
-// One field's row: its label, editor and a panel after the editor for page-specific buttons.
-internal sealed class FieldRow(string path, FrameworkElement element, TextBlock label, StackPanel trailing, string searchText)
-{
-    public string Path { get; } = path;
-    public FrameworkElement Element { get; } = element;
-    public TextBlock Label { get; } = label;
-    public StackPanel Trailing { get; } = trailing;
-    public string SearchText { get; } = searchText;
-    public bool Visible { get; set; } = true;
-    public bool Refreshing { get; set; }
-
-    // An on/off field, which its groups' checkboxes set.
-    public bool IsToggle { get; set; }
-    public Action Refresh { get; set; } = () => { };
 }

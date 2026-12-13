@@ -28,10 +28,10 @@ internal sealed class ColorPicker
 
     public ColorPicker(FrameworkElement resources)
     {
-        _fieldBorder = (Brush)resources.FindResource("FieldBorderBrush");
-        _error = (Brush)resources.FindResource("ErrorBrush");
+        _fieldBorder = resources.ThemeBrush("FieldBorderBrush");
+        _error = resources.ThemeBrush("ErrorBrush");
         _preview.BorderBrush = _fieldBorder;
-        var secondary = (Brush)resources.FindResource("SecondaryTextBrush");
+        var secondary = resources.ThemeBrush("SecondaryTextBrush");
         var panel = new StackPanel { Width = 240 };
         panel.Children.Add(_preview);
         foreach (string channel in Channels)
@@ -76,8 +76,8 @@ internal sealed class ColorPicker
             Padding = new Thickness(12),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
-            Background = (Brush)resources.FindResource("PanelBrush"),
-            BorderBrush = (Brush)resources.FindResource("PanelBorderBrush"),
+            Background = resources.ThemeBrush("PanelBrush"),
+            BorderBrush = resources.ThemeBrush("PanelBorderBrush"),
         };
         _popup.Closed += (_, _) =>
         {

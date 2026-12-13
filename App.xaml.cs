@@ -27,10 +27,7 @@ public partial class App : Application
         string? root = args.Length > 0 ? RootFromArgument(args[0]) : RepoPaths.FindRoot(Environment.CurrentDirectory);
         if (root is null)
         {
-            MessageBox.Show(
-                $"Pass the game's folder as an argument, or start the launcher inside it. The folder must hold a {GameProfile.FileName}.",
-                "Super Launcher");
-            Shutdown(1);
+            Fail($"Pass the game's folder as an argument, or start the launcher inside it. The folder must hold a {GameProfile.FileName}.");
             return;
         }
 
@@ -52,8 +49,7 @@ public partial class App : Application
         }
         catch (Exception exception) when (exception is JsonException or IOException)
         {
-            MessageBox.Show(exception.Message, "Super Launcher");
-            Shutdown(1);
+            Fail(exception.Message);
             return;
         }
 
@@ -66,6 +62,12 @@ public partial class App : Application
 
     private const string BackgroundFlag = "--background";
     private const string SendFlag = "--send";
+
+    private void Fail(string message)
+    {
+        MessageBox.Show(message, "Super Launcher");
+        Shutdown(1);
+    }
 
     private static string? RootFromArgument(string argument)
     {

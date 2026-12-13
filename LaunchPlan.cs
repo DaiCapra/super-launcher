@@ -2,46 +2,6 @@ using System.IO;
 
 namespace Super.Launcher;
 
-// One process to run. Quiet hides its output (a fast build whose errors a full build shows again).
-// WritesStamp: when it succeeds, the plan's stamp is written to the plan's stamp file.
-// SourceStamps: files to write when it succeeds, with their text (the sources stamps of what it built).
-public sealed record Command(
-    string Label,
-    string FileName,
-    IReadOnlyList<string> Arguments,
-    IReadOnlyDictionary<string, string?> Environment,
-    string WorkingDirectory,
-    bool Quiet = false,
-    bool WritesStamp = false,
-    IReadOnlyDictionary<string, string>? SourceStamps = null)
-{
-    public override string ToString() => $"{FileName} {string.Join(' ', Arguments)}";
-}
-
-// What the folder looks like now: the stamp of Super and the project files, the stamps saved by the last full build and
-// restore, and what's missing for content to count as cooked for the build's configuration (null when nothing is).
-public sealed record LaunchState(
-    string Stamp,
-    string SavedBuildStamp,
-    string SavedRestoreStamp,
-    string? MissingContent,
-    SourceState? Sources = null)
-{
-    public bool ContentCooked => MissingContent is null;
-}
-
-// A library's folder, the file its sources stamp is saved to, its stamp now and the one saved by its last build.
-public sealed record LibrarySource(string Folder, string StampFile, string Now, string Saved)
-{
-    public bool Unchanged => Saved != "" && Saved == Now;
-}
-
-// The sources stamps of the libraries and the game now, and the ones saved by their last build. "" when there is none.
-public sealed record SourceState(IReadOnlyList<LibrarySource> Libraries, string Game, string SavedGame)
-{
-    public bool GameUnchanged => SavedGame != "" && SavedGame == Game;
-}
-
 // The steps for one Play: build steps, the full build to fall back on if a fast build fails, and the game.
 public sealed class LaunchPlan
 {
@@ -52,23 +12,22 @@ public sealed class LaunchPlan
     public required string Stamp { get; init; }
     public required string StampFile { get; init; }
 
-    public static LaunchPlan Create(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting = false)
-    {
-        return settings.Watches ? ForWatch(settings, paths, state, restarting) : ForRun(settings, paths, state);
-    }
+    public const string CrashDiagnosticLayer = "VK_LAYER_LUNARG_crash_diagnostic";
+
+    private static readonly string[] FastSwitches = ["--no-restore", "--no-dependencies"];
+
+    public static LaunchPlan Create(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting = false) =>
+        settings.Watches ? ForWatch(settings, paths, state, restarting) : ForRun(settings, paths, state);
 
     private static LaunchPlan ForRun(LaunchSettings settings, RepoPaths paths, LaunchState state)
     {
         string configuration = settings.Configuration;
         string gameFile = paths.SourcesStampFile("game", configuration);
-        var sources = state.Sources;
-        var full = new[]
-        {
-            Dotnet(paths, "Full build", ["build", paths.GameFolder, "-c", configuration, "-nologo", "-v:q"], writesStamp: true) with
-            {
-                SourceStamps = FullBuildStamps(sources, gameFile),
-            },
-        };
+        Command[] full =
+        [
+            Dotnet(paths, "Full build", BuildArguments(paths.GameFolder, configuration), writesStamp: true,
+                sourceStamps: FullBuildStamps(state.Sources, gameFile)),
+        ];
 
         var game = new Command(
             "Game",
@@ -80,21 +39,22 @@ public sealed class LaunchPlan
         string? reason = paths.Profile.FastBuild
             ? FullBuildReason(settings.ForceFullBuild, state.SavedBuildStamp, state.Stamp, state.MissingContent)
             : "fast build is off";
-        if (reason is not null)
+        IReadOnlyList<Command> build = reason is null ? FastBuild(paths, configuration, state.Sources, gameFile) : full;
+        return new LaunchPlan
         {
-            return new LaunchPlan
-            {
-                Summary = $"{configuration}: full build ({reason})",
-                Build = full,
-                Fallback = [],
-                Game = game,
-                Stamp = state.Stamp,
-                StampFile = paths.BuildStampFile(configuration),
-            };
-        }
+            Summary = $"{configuration}: " + (reason is not null ? $"full build ({reason})" : build.Count == 0 ? "up to date" : "fast build"),
+            Build = build,
+            Fallback = reason is null ? full : [],
+            Game = game,
+            Stamp = state.Stamp,
+            StampFile = paths.BuildStampFile(configuration),
+        };
+    }
 
-        // A project whose files are as they were at its last build is left alone. The game's stamp holds the libraries',
-        // so a changed library builds the game too.
+    // A project whose files are as they were at its last build is left alone. The game's stamp holds the libraries',
+    // so a changed library builds the game too.
+    private static List<Command> FastBuild(RepoPaths paths, string configuration, SourceState? sources, string gameFile)
+    {
         var build = new List<Command>();
         string[] projects = paths.Profile.Libraries;
         string[] folders = paths.LibraryFolders;
@@ -107,44 +67,29 @@ public sealed class LaunchPlan
             }
 
             string label = projects.Length == 1 ? "Build library" : $"Build {Path.GetFileNameWithoutExtension(projects[i])}";
-            build.Add(Dotnet(paths, label, ["build", folders[i], "-c", configuration, "--no-restore", "--no-dependencies", "-nologo", "-v:q"], quiet: true) with
-            {
-                SourceStamps = library is null ? null : new Dictionary<string, string> { [library.StampFile] = library.Now },
-            });
+            build.Add(Dotnet(paths, label, BuildArguments(folders[i], configuration, FastSwitches), quiet: true,
+                sourceStamps: library is null ? null : new Dictionary<string, string> { [library.StampFile] = library.Now }));
         }
 
         if (sources is not { GameUnchanged: true })
         {
-            build.Add(Dotnet(paths, "Build game", ["build", paths.GameFolder, "-c", configuration, "--no-restore", "--no-dependencies", "-nologo", "-v:q", .. SkipCook(paths)], quiet: true) with
-            {
-                SourceStamps = sources is null ? null : new Dictionary<string, string> { [gameFile] = sources.Game },
-            });
+            build.Add(Dotnet(paths, "Build game", [.. BuildArguments(paths.GameFolder, configuration, FastSwitches), .. SkipCook(paths)], quiet: true,
+                sourceStamps: sources is null ? null : new Dictionary<string, string> { [gameFile] = sources.Game }));
         }
 
-        return new LaunchPlan
-        {
-            Summary = build.Count == 0 ? $"{configuration}: up to date" : $"{configuration}: fast build",
-            Build = build,
-            Fallback = full,
-            Game = game,
-            Stamp = state.Stamp,
-            StampFile = paths.BuildStampFile(configuration),
-        };
+        return build;
     }
 
     // dotnet watch builds the whole graph itself, since hot reload needs it. Only restore and the cook are skipped.
     private static LaunchPlan ForWatch(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting)
     {
-        var watchArguments = new List<string> { "watch", "--project", paths.GameFolder, "--non-interactive", "--no-restore", "--" };
-        if (paths.ArtifactsPath is { } artifacts)
-        {
-            watchArguments.InsertRange(watchArguments.Count - 1, ["--artifacts-path", artifacts]);
-        }
-        watchArguments.AddRange(GameArguments.For(settings, paths.Root, paths.Profile));
-
         var environment = GameEnvironment(settings, paths, skipCook: state.ContentCooked || restarting);
         environment["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1";
-        var game = new Command("dotnet watch", "dotnet", watchArguments, environment, paths.Root);
+        string[] watch =
+        [
+            "watch", "--project", paths.GameFolder, "--non-interactive", "--no-restore", .. ArtifactsSwitch(paths), "--",
+            .. GameArguments.For(settings, paths.Root, paths.Profile),
+        ];
 
         string? reason = FullBuildReason(settings.ForceFullBuild, state.SavedRestoreStamp, state.Stamp, missingContent: null);
         var build = new List<Command>();
@@ -156,19 +101,16 @@ public sealed class LaunchPlan
         if (restarting)
         {
             // Watch owns its next startup, but the current game stays open until this build has succeeded.
-            var arguments = new List<string> { "build", paths.GameFolder, "-c", settings.Configuration, "--no-restore", "-nologo", "-v:q" };
-            if (state.ContentCooked && !settings.ForceFullBuild)
-            {
-                arguments.AddRange(SkipCook(paths));
-            }
-            build.Add(Dotnet(paths, "Build game for hot reload", [.. arguments]));
+            string[] skipCook = state.ContentCooked && !settings.ForceFullBuild ? SkipCook(paths) : [];
+            build.Add(Dotnet(paths, "Build game for hot reload", [.. BuildArguments(paths.GameFolder, settings.Configuration, "--no-restore"), .. skipCook]));
         }
+
         return new LaunchPlan
         {
             Summary = reason is null ? "hot reload" : $"hot reload: restore ({reason})",
             Build = build,
             Fallback = [],
-            Game = game,
+            Game = new Command("dotnet watch", "dotnet", watch, environment, paths.Root),
             Stamp = state.Stamp,
             StampFile = paths.RestoreStampFile,
         };
@@ -202,10 +144,23 @@ public sealed class LaunchPlan
             [paths.Restart.EnvironmentVariable] = "1",
             [paths.Restart.SourceVariable] = paths.Root,
         };
+        if (paths.Profile.GameSoundToggle)
+        {
+            environment["SUPER_LAUNCHER_MUTE_FILE"] = paths.GameMuteFile;
+        }
+
         if (settings.TieredJit)
         {
             // Starts the game about half a second sooner. Super turns it off so a seed always draws the same picture.
             environment["DOTNET_TieredCompilation"] = "1";
+        }
+
+        if (settings.GpuCrashDumps)
+        {
+            // The Vulkan SDK's Crash Diagnostic Layer. When the GPU is lost it writes what each queue was running.
+            environment["VK_INSTANCE_LAYERS"] = CrashDiagnosticLayer;
+            environment["CDL_OUTPUT_PATH"] = Path.Combine(paths.Logs, "gpu");
+            environment["CDL_DUMP_SHADERS"] = "on_crash";
         }
 
         if (skipCook && paths.Profile.SkipCookProperty is { } property)
@@ -217,9 +172,15 @@ public sealed class LaunchPlan
         return environment;
     }
 
+    private static string[] BuildArguments(string folder, string configuration, params string[] switches) =>
+        ["build", folder, "-c", configuration, .. switches, "-nologo", "-v:q"];
+
     // The MSBuild switch for a fast build, if the game has a cook step to skip.
     private static string[] SkipCook(RepoPaths paths) =>
         paths.Profile.SkipCookProperty is { } property ? [$"-p:{property}=true"] : [];
+
+    private static string[] ArtifactsSwitch(RepoPaths paths) =>
+        paths.ArtifactsPath is { } artifacts ? ["--artifacts-path", artifacts] : [];
 
     // The sources stamps a full build writes when it succeeds: every library's and the game's. Null when there is no sources info.
     private static Dictionary<string, string>? FullBuildStamps(SourceState? sources, string gameFile)
@@ -253,7 +214,7 @@ public sealed class LaunchPlan
         return new SourceState(libraries, game, BuildStamp.Read(paths.SourcesStampFile("game", configuration)));
     }
 
-    internal static Command Dotnet(RepoPaths paths, string label, string[] arguments, bool quiet = false, bool writesStamp = false) =>
-        new(label, "dotnet", paths.ArtifactsPath is { } artifacts ? [.. arguments, "--artifacts-path", artifacts] : arguments,
-            new Dictionary<string, string?>(), paths.Root, quiet, writesStamp);
+    internal static Command Dotnet(RepoPaths paths, string label, string[] arguments, bool quiet = false, bool writesStamp = false,
+        IReadOnlyDictionary<string, string>? sourceStamps = null) =>
+        new(label, "dotnet", [.. arguments, .. ArtifactsSwitch(paths)], new Dictionary<string, string?>(), paths.Root, quiet, writesStamp, sourceStamps);
 }

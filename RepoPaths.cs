@@ -5,41 +5,43 @@ namespace Super.Launcher;
 // Where things are in a game's repo, and in the Super checkout beside it.
 public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlot = false)
 {
-    public string? Super => Profile.EngineFolder == "" ? null : Path.GetFullPath(Path.Combine(Root, Profile.EngineFolder));
-    public string GameFolder => Path.GetFullPath(Path.Combine(Root, Path.GetDirectoryName(Profile.GameProject) ?? ""));
-    public string[] LibraryFolders => [.. Profile.Libraries.Select(project => Path.GetFullPath(Path.Combine(Root, Path.GetDirectoryName(project) ?? "")))];
+    public string? Super => Profile.EngineFolder == "" ? null : FromRoot(Profile.EngineFolder);
+    public string GameFolder => ProjectFolder(Profile.GameProject);
+    public string[] LibraryFolders => [.. Profile.Libraries.Select(ProjectFolder)];
     public string Logs => Path.Combine(Root, "logs");
     public string Dist => Path.Combine(Root, "dist");
     public string PublishFolder => Path.Combine(Dist, Profile.Name);
-    public string PublishedExe => Path.Combine(PublishFolder, Profile.ResolvedExeName + ".exe");
+    public string PublishedExe => Path.Combine(PublishFolder, ExeFile);
     public string SettingsFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Super.Launcher", Profile.Name, "settings.json");
 
+    public string GameMuteFile => Path.Combine(Path.GetDirectoryName(SettingsFile)!, "game-muted");
+
     public IEnumerable<string> SourceFolders => Profile.SourceFolders.Select(folder => Path.Combine(Root, folder));
 
-    public string[] ProjectFiles => Profile.ProjectFiles is { } files
-        ? [.. files.Select(file => Path.GetFullPath(Path.Combine(Root, file)))]
-        : [.. new[] { "Directory.Build.props", Profile.GameProject }.Concat(Profile.Libraries)
-            .Select(file => Path.GetFullPath(Path.Combine(Root, file)))];
+    public string[] ProjectFiles =>
+        [.. (Profile.ProjectFiles ?? ["Directory.Build.props", Profile.GameProject, .. Profile.Libraries]).Select(FromRoot)];
 
     public string? ArtifactsPath => RestartSlot ? Path.Combine(GameFolder, "bin", "restart") : null;
     private string StampFolder => ArtifactsPath ?? Path.Combine(GameFolder, "obj");
+    private string ExeFile => Profile.ResolvedExeName + ".exe";
 
     public string OutputFolder(string configuration) => ArtifactsPath is { } artifacts
         ? Path.Combine(artifacts, "bin", Profile.ResolvedExeName, configuration.ToLowerInvariant())
-        : Path.Combine(GameFolder, "bin", configuration, Profile.TargetFramework);
+        : DefaultOutputFolder(configuration);
 
-    public string SaveFolder(string configuration) =>
-        Path.Combine(GameFolder, "bin", configuration, Profile.TargetFramework, "saves");
+    // In the usual output folder even for the restart slot, so a restarted game finds the saves of the one before.
+    public string SaveFolder(string configuration) => Path.Combine(DefaultOutputFolder(configuration), "saves");
 
-    public string GameExe(string configuration) => Path.Combine(OutputFolder(configuration), Profile.ResolvedExeName + ".exe");
+    public string GameExe(string configuration) => Path.Combine(OutputFolder(configuration), ExeFile);
 
     // Why content doesn't count as cooked, such as "no Erdenstone.exe", or null when it does.
     public string? MissingContent(string configuration)
     {
-        if (!File.Exists(GameExe(configuration)))
+        string exe = GameExe(configuration);
+        if (!File.Exists(exe))
         {
-            return $"no {Path.GetFileName(GameExe(configuration))}";
+            return $"no {Path.GetFileName(exe)}";
         }
 
         if (Profile.ContentMarker is { } marker && !File.Exists(Path.Combine(OutputFolder(configuration), marker)))
@@ -78,4 +80,10 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
 
         return null;
     }
+
+    private string DefaultOutputFolder(string configuration) => Path.Combine(GameFolder, "bin", configuration, Profile.TargetFramework);
+
+    private string FromRoot(string relative) => Path.GetFullPath(Path.Combine(Root, relative));
+
+    private string ProjectFolder(string project) => FromRoot(Path.GetDirectoryName(project) ?? "");
 }

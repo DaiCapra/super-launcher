@@ -62,6 +62,9 @@ public sealed class GameProfile
     // The arguments for each way to start the game. Null hides the start choice.
     public GameStarts? Starts { get; set; }
 
+    // The game reads SUPER_LAUNCHER_MUTE_FILE to follow the toolbar's mute switch.
+    public bool GameSoundToggle { get; set; }
+
     // The Settings tab's tabs, each editing one of the game's JSON files. Null hides the Settings tab.
     public SettingsProfile? Settings { get; set; }
 
@@ -72,7 +75,7 @@ public sealed class GameProfile
 
     // Every library csproj in build order: LibraryProject first, then LibraryProjects.
     [JsonIgnore]
-    public string[] Libraries => [.. new[] { LibraryProject }.OfType<string>().Concat(LibraryProjects).Distinct()];
+    public string[] Libraries => [.. LibraryProjects.Prepend(LibraryProject).OfType<string>().Distinct()];
 
     // The configuration with this name, or null for none or an unknown one.
     public LaunchConfiguration? Configuration(string name) =>
@@ -99,24 +102,27 @@ public sealed class GameProfile
             throw new JsonException($"{file}: every configuration needs a \"name\".");
         }
 
-        if (profile.Configurations.GroupBy(configuration => configuration.Name).FirstOrDefault(group => group.Count() > 1) is { } twice)
+        if (Twice(profile.Configurations.Select(configuration => configuration.Name)) is { } configurationName)
         {
-            throw new JsonException($"{file}: two configurations are named \"{twice.Key}\".");
+            throw new JsonException($"{file}: two configurations are named \"{configurationName}\".");
         }
 
         if (profile.Settings is { } settings)
         {
-            if (settings.Tabs.Any(tab => string.IsNullOrWhiteSpace(tab.Name) || string.IsNullOrWhiteSpace(tab.File)))
+            if (settings.Tabs.Any(tab => string.IsNullOrWhiteSpace(tab.Name) || tab.AllFiles.Length == 0))
             {
                 throw new JsonException($"{file}: every settings tab needs a \"name\" and a \"file\".");
             }
 
-            if (settings.Tabs.GroupBy(tab => tab.Name).FirstOrDefault(group => group.Count() > 1) is { } same)
+            if (Twice(settings.Tabs.Select(tab => tab.Name)) is { } tabName)
             {
-                throw new JsonException($"{file}: two settings tabs are named \"{same.Key}\".");
+                throw new JsonException($"{file}: two settings tabs are named \"{tabName}\".");
             }
         }
 
         return profile;
     }
+
+    // The first name that appears more than once, or null.
+    private static string? Twice(IEnumerable<string> names) => names.GroupBy(name => name).FirstOrDefault(group => group.Count() > 1)?.Key;
 }

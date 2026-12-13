@@ -24,45 +24,29 @@ public class BuildStampTests
     [Fact]
     public void Status_Changes_When_A_Modified_File_Is_Edited_Again()
     {
-        string root = NewFolder();
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(root, "src"));
-            string file = Path.Combine(root, "src", "A.cs");
-            File.WriteAllText(file, "x");
-            string before = BuildStamp.WithFileTimes(root, " M src/A.cs\0");
-            File.WriteAllText(file, "xy");
+        using var temp = new TempFolder();
+        string file = temp.Write(Path.Combine("src", "A.cs"), "x");
+        string before = BuildStamp.WithFileTimes(temp.Root, " M src/A.cs\0");
+        File.WriteAllText(file, "xy");
 
-            Assert.NotEqual(before, BuildStamp.WithFileTimes(root, " M src/A.cs\0"));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.NotEqual(before, BuildStamp.WithFileTimes(temp.Root, " M src/A.cs\0"));
     }
 
     [Fact]
     public void Status_Skips_The_Old_Name_Of_A_Rename()
     {
-        string root = NewFolder();
-        try
-        {
-            File.WriteAllText(Path.Combine(root, "new.cs"), "x");
-            File.WriteAllText(Path.Combine(root, "old.cs"), "xyz");
-            File.WriteAllText(Path.Combine(root, "a b.cs"), "xy");
+        using var temp = new TempFolder();
+        temp.Write("new.cs", "x");
+        temp.Write("old.cs", "xyz");
+        temp.Write("a b.cs", "xy");
 
-            string[] lines = BuildStamp.WithFileTimes(root, "R  new.cs\0old.cs\0?? a b.cs\0 D gone.cs\0").Split('\n');
+        string[] lines = BuildStamp.WithFileTimes(temp.Root, "R  new.cs\0old.cs\0?? a b.cs\0 D gone.cs\0").Split('\n');
 
-            Assert.Equal(3, lines.Length);
-            Assert.StartsWith("R  new.cs|", lines[0]);
-            Assert.EndsWith("|1", lines[0]);
-            Assert.EndsWith("|2", lines[1]);
-            Assert.Equal(" D gone.cs", lines[2]);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(3, lines.Length);
+        Assert.StartsWith("R  new.cs|", lines[0]);
+        Assert.EndsWith("|1", lines[0]);
+        Assert.EndsWith("|2", lines[1]);
+        Assert.Equal(" D gone.cs", lines[2]);
     }
 
     [Fact]
@@ -74,82 +58,46 @@ public class BuildStampTests
     [Fact]
     public void Write_Then_Read_Round_Trips()
     {
-        string file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "x.stamp");
-        try
-        {
-            BuildStamp.Write(file, "a\nb");
+        using var temp = new TempFolder();
+        // In a folder that doesn't exist yet: Write makes it.
+        string file = Path.Combine(temp.Root, "obj", "x.stamp");
 
-            Assert.Equal("a\nb", BuildStamp.Read(file));
-        }
-        finally
-        {
-            Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
-        }
+        BuildStamp.Write(file, "a\nb");
+
+        Assert.Equal("a\nb", BuildStamp.Read(file));
     }
 
     [Fact]
     public void Sources_Change_On_Rename()
     {
-        string root = NewFolder();
-        try
-        {
-            File.WriteAllText(Path.Combine(root, "a.cs"), "x");
-            string before = BuildStamp.Sources(root, [root]);
-            File.Move(Path.Combine(root, "a.cs"), Path.Combine(root, "b.cs"));
+        using var temp = new TempFolder();
+        string file = temp.Write("a.cs", "x");
+        string before = BuildStamp.Sources(temp.Root, [temp.Root]);
+        File.Move(file, Path.Combine(temp.Root, "b.cs"));
 
-            Assert.NotEqual(before, BuildStamp.Sources(root, [root]));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.NotEqual(before, BuildStamp.Sources(temp.Root, [temp.Root]));
     }
 
     [Fact]
     public void Sources_Ignore_Bin_And_Obj()
     {
-        string root = NewFolder();
-        try
-        {
-            File.WriteAllText(Path.Combine(root, "a.cs"), "x");
-            string before = BuildStamp.Sources(root, [root]);
-            Directory.CreateDirectory(Path.Combine(root, "bin"));
-            Directory.CreateDirectory(Path.Combine(root, "obj"));
-            File.WriteAllText(Path.Combine(root, "bin", "a.dll"), "x");
-            File.WriteAllText(Path.Combine(root, "obj", "a.json"), "x");
+        using var temp = new TempFolder();
+        temp.Write("a.cs", "x");
+        string before = BuildStamp.Sources(temp.Root, [temp.Root]);
+        temp.Write(Path.Combine("bin", "a.dll"), "x");
+        temp.Write(Path.Combine("obj", "a.json"), "x");
 
-            Assert.Equal(before, BuildStamp.Sources(root, [root]));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(before, BuildStamp.Sources(temp.Root, [temp.Root]));
     }
 
     [Fact]
     public void Sources_Hash_Is_Sha256_Of_The_Lines()
     {
-        string root = NewFolder();
-        try
-        {
-            string file = Path.Combine(root, "a.cs");
-            File.WriteAllText(file, "xyz");
-            var info = new FileInfo(file);
-            string text = $"library|e\na.cs|{info.LastWriteTimeUtc.Ticks}|3";
-            string expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+        using var temp = new TempFolder();
+        var info = new FileInfo(temp.Write("a.cs", "xyz"));
+        string text = $"library|e\na.cs|{info.LastWriteTimeUtc.Ticks}|3";
+        string expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
 
-            Assert.Equal(expected, BuildStamp.Sources(root, [root], "library|e"));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    private static string NewFolder()
-    {
-        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(folder);
-        return folder;
+        Assert.Equal(expected, BuildStamp.Sources(temp.Root, [temp.Root], "library|e"));
     }
 }

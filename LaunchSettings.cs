@@ -28,6 +28,7 @@ public sealed class LaunchSettings
     public string Graphics { get; set; } = "";
     public string DebugChannels { get; set; } = "";
     public bool TieredJit { get; set; } = true;
+    public bool GpuCrashDumps { get; set; }
     public bool EmbedGame { get; set; }
     public bool CoverTaskbar { get; set; }
     public string ExtraArgs { get; set; } = "";

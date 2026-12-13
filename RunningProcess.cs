@@ -9,17 +9,18 @@ public sealed class RunningProcess
 {
     private readonly Process _process;
 
-    private RunningProcess(Process process)
+    private RunningProcess(Process process, Command command)
     {
         _process = process;
+        Command = command;
     }
 
-    public Command Command { get; private init; } = null!;
+    public Command Command { get; }
     public bool HasExited => _process.HasExited;
 
     public static RunningProcess Start(Command command, Action<string> onLine)
     {
-        var start = new ProcessStartInfo(command.FileName)
+        var start = new ProcessStartInfo(command.FileName, command.Arguments)
         {
             WorkingDirectory = command.WorkingDirectory,
             UseShellExecute = false,
@@ -29,31 +30,25 @@ public sealed class RunningProcess
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        foreach (string argument in command.Arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
         foreach (var (key, value) in command.Environment)
         {
             start.Environment[key] = value;
         }
 
         var process = new Process { StartInfo = start };
-        process.OutputDataReceived += (_, e) => Send(e.Data);
-        process.ErrorDataReceived += (_, e) => Send(e.Data);
-        process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        return new RunningProcess(process) { Command = command };
-
-        void Send(string? line)
+        DataReceivedEventHandler send = (_, e) =>
         {
-            if (line is not null)
+            if (e.Data is { } line)
             {
                 onLine(line);
             }
-        }
+        };
+        process.OutputDataReceived += send;
+        process.ErrorDataReceived += send;
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return new RunningProcess(process, command);
     }
 
     public async Task<int> WaitAsync()
@@ -70,13 +65,18 @@ public sealed class RunningProcess
         {
             if (!_process.HasExited)
             {
-                _process.Kill(entireProcessTree: true);
-                _process.WaitForExit(5000);
+                KillTree(_process);
             }
         }
         catch (Exception exception) when (IsKillFailure(exception))
         {
         }
+    }
+
+    private static void KillTree(Process process)
+    {
+        process.Kill(entireProcessTree: true);
+        process.WaitForExit(5000);
     }
 
     // What Process.Kill throws for a process that's already gone, can't be opened, or whose tree only partly ended.
@@ -100,8 +100,7 @@ public sealed class RunningProcess
                         continue;
                     }
 
-                    process.Kill(entireProcessTree: true);
-                    process.WaitForExit(5000);
+                    KillTree(process);
                     killed.Add(process.Id);
                 }
                 catch (Exception exception) when (IsKillFailure(exception))

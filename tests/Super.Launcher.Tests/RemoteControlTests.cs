@@ -33,7 +33,7 @@ public class RemoteControlTests
         string pipe = NewPipe();
         using var stop = new CancellationTokenSource();
         var release = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        RemoteControl.Listen(pipe, (command, _) => command == "play" ? release.Task : Task.FromResult(RemoteControl.Worked), stop.Token);
+        _ = RemoteControl.Listen(pipe, (command, _) => command == "play" ? release.Task : Task.FromResult(RemoteControl.Worked), stop.Token);
 
         var first = Task.Run(() => RemoteControl.Send(pipe, "play", new StringWriter()));
         int second = await Task.Run(() => RemoteControl.Send(pipe, "status", new StringWriter()));

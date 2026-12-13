@@ -13,4 +13,12 @@ internal static class TestGame
     };
 
     public static readonly RepoPaths Paths = new(@"C:\repo\trains", Profile);
+
+    // Loads a launcher.json with this text from a new repo folder.
+    public static GameProfile Load(string launcherJson)
+    {
+        using var repo = new TempFolder();
+        repo.Write(GameProfile.FileName, launcherJson);
+        return GameProfile.Load(repo.Root);
+    }
 }

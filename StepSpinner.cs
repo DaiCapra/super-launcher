@@ -13,10 +13,10 @@ public sealed class StepSpinner : Border
     private const double Texel = 3;
     private const double CellSize = 8 * Texel;
     private const double Gap = 2 * Texel;
-    private static readonly Brush CellEdge = Frozen(0x18, 0x18, 0x1B);
-    private static readonly Brush CellInside = Frozen(0x22, 0x26, 0x2F);
-    private static readonly Brush FillTop = Frozen(0x88, 0x83, 0xAD);
-    private static readonly Brush FillBottom = Frozen(0x6A, 0x66, 0x87);
+    private static readonly Brush CellEdge = Theme.Frozen(Color.FromRgb(0x18, 0x18, 0x1B));
+    private static readonly Brush CellInside = Theme.Frozen(Color.FromRgb(0x22, 0x26, 0x2F));
+    private static readonly Brush FillTop = Theme.Frozen(Color.FromRgb(0x88, 0x83, 0xAD));
+    private static readonly Brush FillBottom = Theme.Frozen(Color.FromRgb(0x6A, 0x66, 0x87));
     private static readonly double[] Trail = [1, 0.55, 0.25];
 
     private readonly UIElement[] _fills = new UIElement[Cells];
@@ -84,12 +84,5 @@ public sealed class StepSpinner : Border
             _fills[i].Opacity = behind < Trail.Length ? Trail[behind] : 0;
         }
         _head = (_head + 1) % Cells;
-    }
-
-    private static Brush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

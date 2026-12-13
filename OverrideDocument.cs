@@ -50,12 +50,7 @@ public sealed class OverrideDocument(SettingsDocument overrides, SettingsDocumen
         var root = (JsonObject)Truth.Root.DeepClone();
         foreach (var (key, value) in Overrides.Root)
         {
-            if (key == PinnedKey)
-            {
-                continue;
-            }
-
-            if (key == EnabledKey || !root.ContainsKey(key) || _ignored(key))
+            if (key != PinnedKey && (key == EnabledKey || !root.ContainsKey(key) || _ignored(key)))
             {
                 root[key] = value?.DeepClone();
             }

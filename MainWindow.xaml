@@ -1,4 +1,4 @@
-<Window x:Class="Super.Launcher.MainWindow"
+﻿<Window x:Class="Super.Launcher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -12,8 +12,6 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
-        StateChanged="OnStateChanged"
-        PreviewKeyDown="OnLauncherKeyDown"
         TextInput="OnTextInput">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
@@ -81,20 +79,21 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Title bar tabs: flat text, an accent line under the open one. -->
+        <!-- Tabs have an accent line under the open one. -->
         <Style x:Key="TabButton" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Padding" Value="7,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter VerticalAlignment="Center" />
-                        </Border>
+                        <Grid Background="Transparent">
+                            <ContentPresenter VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
+                            <Border x:Name="Bd" BorderBrush="Transparent" BorderThickness="0,0,0,2" IsHitTestVisible="False" />
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -109,24 +108,58 @@
             </Setter>
         </Style>
 
-        <!-- Flat icon buttons for the title bar, like the caption buttons. -->
-        <Style x:Key="TitleIconButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
-            <Setter Property="Width" Value="40" />
-            <Setter Property="ContentTemplate">
+        <!-- One half of the title bar's Play/Stop switch. Tag True fills it: the side the game is on. -->
+        <Style x:Key="GameSwitchSegment" TargetType="Button">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
                 <Setter.Value>
-                    <DataTemplate>
-                        <Viewbox Width="16" Height="16">
-                            <Path Width="24" Height="24" Data="{Binding}"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                        </Viewbox>
-                    </DataTemplate>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <Viewbox Width="12" Height="12">
+                                <Path Width="24" Height="24" Data="{TemplateBinding Content}" Fill="{TemplateBinding Foreground}"
+                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineJoin="Round" />
+                            </Viewbox>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}" />
+                            </MultiDataTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!-- The filled half of the switch: Play green, Stop grey. -->
+        <Style x:Key="PlaySegment" TargetType="Button" BasedOn="{StaticResource GameSwitchSegment}">
             <Style.Triggers>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                </Trigger>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource SuccessBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource PanelBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StopSegment" TargetType="Button" BasedOn="{StaticResource GameSwitchSegment}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                </DataTrigger>
             </Style.Triggers>
         </Style>
 
@@ -146,78 +179,116 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Title bar: the empty part drags the window. -->
-        <Grid Grid.Row="0" MouseLeftButtonDown="DragWindow" Background="Transparent">
+        <!-- Title bar: the empty part drags the window, and the caption buttons work, by WindowCaption. -->
+        <Grid x:Name="TitleBar" Grid.Row="0" Background="Transparent">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" MinWidth="255" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
-                <Viewbox Width="16" Height="16" VerticalAlignment="Center">
+            <DockPanel Margin="8,0,0,0" HorizontalAlignment="Left">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="PlayTab" Content="Play"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" IsChecked="True" Checked="OnTabChanged" />
+                    <RadioButton x:Name="GameTab" Content="Game"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged" />
+                    <RadioButton x:Name="SettingsTab" Content="Settings"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged"
+                                 Visibility="Collapsed" ToolTip="The game's settings files, from launcher.json" />
+                    <RadioButton x:Name="OptionsTab" Content="Options"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged" />
+                </StackPanel>
+                <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                     <Path Width="24" Height="24" Data="{StaticResource RocketIcon}" StrokeThickness="2" Stroke="{StaticResource AccentBrush}"
                           StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                 </Viewbox>
-                <TextBlock x:Name="TitleText" Text="Launcher" Margin="8,0,16,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
-                           VerticalAlignment="Center" />
-                <RadioButton x:Name="PlayTab" Content="Play" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
-                             IsChecked="True" Checked="OnTabChanged" />
-                <RadioButton x:Name="GameTab" Content="Game" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
-                             Checked="OnTabChanged" />
-                <RadioButton x:Name="SettingsTab" Content="Settings" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
-                             Checked="OnTabChanged" Visibility="Collapsed" ToolTip="The game's settings files, from launcher.json" />
-                <RadioButton x:Name="OptionsTab" Content="Options" GroupName="Tab" Style="{StaticResource TabButton}" Height="32"
-                             Checked="OnTabChanged" />
+                <TextBlock x:Name="TitleText" Text="Launcher" Margin="0,0,7,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Play/Stop switch: the filled side is where the game is, green Play while it builds or runs, Stop while not. -->
+                <Border Padding="1" Margin="4,0" VerticalAlignment="Center"
+                        Background="{StaticResource TrackBrush}" BorderBrush="{StaticResource FieldBorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="GamePlayButton" Style="{StaticResource PlaySegment}"
+                                Content="{StaticResource PlayIcon}" Click="Play"
+                                ToolTip="Play (§). A running game is stopped first." AutomationProperties.Name="Play"
+                                IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" />
+                        <Button x:Name="GameStopButton" Style="{StaticResource StopSegment}"
+                                Content="{StaticResource StopIcon}" Click="Stop"
+                                ToolTip="Stop (§)" AutomationProperties.Name="Stop"
+                                IsEnabled="{Binding IsEnabled, ElementName=StopButton}" />
+                    </StackPanel>
+                </Border>
+                <ToggleButton x:Name="GameMuteButton" Width="40" Height="32" Padding="0"
+                              Click="OnGameMuteChanged" Visibility="Collapsed"
+                              AutomationProperties.Name="Mute game sound"
+                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton" BasedOn="{StaticResource ButtonStyle}">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="Content" Value="{StaticResource VolumeIcon}" />
+                            <Setter Property="ToolTip" Value="Mute game sound" />
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Content" Value="{StaticResource MuteIcon}" />
+                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="ToolTip" Value="Unmute game sound" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                    <ToggleButton.ContentTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" FontSize="16" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                        </DataTemplate>
+                    </ToggleButton.ContentTemplate>
+                </ToggleButton>
             </StackPanel>
-            <!-- Keep Play and Stop centered, with the start selector and Game tab status beside them. -->
-            <Grid Grid.ColumnSpan="2">
+            <Grid Grid.Column="2">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="GamePlayButton" Style="{StaticResource TitleIconButton}" Content="{StaticResource PlayIcon}"
-                            Click="Play" ToolTip="Play (§). A running game is stopped first."
-                            IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" />
-                    <Button x:Name="GameStopButton" Style="{StaticResource TitleIconButton}" Content="{StaticResource StopIcon}"
-                            Click="Stop" ToolTip="Stop" IsEnabled="{Binding IsEnabled, ElementName=StopButton}" />
+                <ComboBox x:Name="StartBox" Width="116" Margin="6,0,0,0" VerticalAlignment="Center"
+                          FontSize="12" Padding="8,4,26,4" SelectedValuePath="Tag" IsTextSearchEnabled="False"
+                          AutomationProperties.Name="Start mode" ToolTip="Choose how the game starts."
+                          shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ComboBox.ItemContainerStyle>
+                        <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                            <Style.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ComboBox.ItemContainerStyle>
+                    <ComboBoxItem x:Name="NormalStart" Content="Normal start" Tag="{x:Static local:StartKind.Normal}"
+                                  ToolTip="Through the main menu. Available when configured in launcher.json."
+                                  ToolTipService.ShowOnDisabled="True" />
+                    <ComboBoxItem x:Name="QuickStart" Content="Quick start" Tag="{x:Static local:StartKind.QuickStart}"
+                                  ToolTip="Straight into a new world." />
+                    <ComboBoxItem x:Name="QuickloadStart" Content="Quickload" Tag="{x:Static local:StartKind.Quickload}"
+                                  ToolTip="The newest quicksave (F5). Without one the game starts a new world." />
+                </ComboBox>
+                <TextBlock x:Name="GameStatusText" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"
+                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource SecondaryTextBrush}"
+                           Text="{Binding Text, ElementName=StatusText}" Visibility="Collapsed" IsHitTestVisible="False" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}" Content="&#xE921;"
+                            ToolTip="Minimize" AutomationProperties.Name="Minimize" />
+                    <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Content="&#xE922;"
+                            ToolTip="Maximize" AutomationProperties.Name="Maximize" />
+                    <Button x:Name="CloseWindowButton" Style="{StaticResource CloseButton}" Content="&#xE8BB;"
+                            ToolTip="Close" AutomationProperties.Name="Close" />
                 </StackPanel>
-                <Grid Grid.Column="2" Margin="0,0,150,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <ComboBox x:Name="StartBox" Width="116" Margin="6,0,0,0" VerticalAlignment="Center"
-                              FontSize="12" Padding="8,4,26,4" SelectedValuePath="Tag" IsTextSearchEnabled="False"
-                              AutomationProperties.Name="Start mode" ToolTip="Choose how the game starts."
-                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                        <ComboBox.ItemContainerStyle>
-                            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
-                                <Style.Triggers>
-                                    <Trigger Property="IsEnabled" Value="False">
-                                        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ComboBox.ItemContainerStyle>
-                        <ComboBoxItem x:Name="NormalStart" Content="Normal start" Tag="{x:Static local:StartKind.Normal}"
-                                      ToolTip="Through the main menu. Available when configured in launcher.json."
-                                      ToolTipService.ShowOnDisabled="True" />
-                        <ComboBoxItem x:Name="QuickStart" Content="Quick start" Tag="{x:Static local:StartKind.QuickStart}"
-                                      ToolTip="Straight into a new world." />
-                        <ComboBoxItem x:Name="QuickloadStart" Content="Quickload" Tag="{x:Static local:StartKind.Quickload}"
-                                      ToolTip="The newest quicksave (F5). Without one the game starts a new world." />
-                    </ComboBox>
-                    <TextBlock x:Name="GameStatusText" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"
-                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource SecondaryTextBrush}"
-                               Text="{Binding Text, ElementName=StatusText}" Visibility="Collapsed" IsHitTestVisible="False" />
-                </Grid>
             </Grid>
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button Style="{StaticResource CaptionButton}" Content="&#xE921;" ToolTip="Minimize" Click="Minimize" />
-                <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Content="&#xE922;" ToolTip="Maximize" Click="ToggleMaximize" />
-                <Button Style="{StaticResource CloseButton}" Content="&#xE8BB;" ToolTip="Close" Click="CloseWindow" />
-            </StackPanel>
         </Grid>
 
         <Grid x:Name="PlayView" Grid.Row="1">
@@ -227,54 +298,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Options. -->
-            <Border Grid.Column="0" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,1,0" Background="{StaticResource WindowBrush}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,4,20,16">
-                    <StackPanel>
-                        <TextBlock Text="MODE" Style="{StaticResource SectionHeader}" />
-                        <RadioButton x:Name="RunMode" Content="Run" GroupName="Mode" Checked="OnModeChanged"
-                                     ToolTip="Build what changed and start the game. Code changes need a restart." />
-                        <RadioButton x:Name="HotReloadMode" Content="Hot reload" GroupName="Mode" Checked="OnModeChanged"
-                                     ToolTip="dotnet watch: saved C# changes apply to the running game." />
-                        <RadioButton x:Name="LoadSaveMode" Content="Hot reload from the latest save" GroupName="Mode" Checked="OnModeChanged"
-                                     ToolTip="Hot reload with --load. Without a save the game starts a new world." />
-
-                        <TextBlock Text="BUILD" Style="{StaticResource SectionHeader}" />
-                        <CheckBox x:Name="ReleaseBox" Content="Release game"
-                                  ToolTip="Build the game in Release, to judge real frame times. Run only." />
-                        <CheckBox x:Name="ForceFullBox" Content="Force full build"
-                                  ToolTip="Build the library and Super too and restore, even if nothing changed. Clears itself after a run." />
-                        <CheckBox x:Name="TieredJitBox" Content="Tiered JIT (starts faster)"
-                                  ToolTip="About 0.5 s faster start. Off: the same seed always draws the same picture." />
-
-                        <TextBlock Text="GAME" Style="{StaticResource SectionHeader}" />
-                        <CheckBox x:Name="EmbedBox" Content="Play in launcher" Margin="0,0,0,8"
-                                  ToolTip="Show the game's window in the Game tab instead of its own window." />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <TextBlock x:Name="ConfigurationLabel" Text="Setup" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                            <ComboBox x:Name="ConfigurationBox" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="OnConfigurationChanged"
-                                      ToolTip="A configuration from launcher.json: fills the fields it sets and adds its arguments." />
-                            <TextBlock Grid.Row="1" Text="Seed" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                            <TextBox x:Name="SeedBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" ToolTip="--seed. Empty picks one at random." />
-                            <TextBlock Grid.Row="2" Text="Graphics" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                            <ComboBox x:Name="GraphicsBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,8" ToolTip="--graphics" />
-                            <TextBlock Grid.Row="3" Text="Debug" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                            <TextBox x:Name="DebugBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,8" ToolTip="--debug channels, comma separated" />
-                        </Grid>
-                        <TextBlock Text="Extra arguments" Style="{StaticResource FieldLabel}" Margin="0,2,0,6" />
-                        <TextBox x:Name="ExtraArgsBox" ToolTip="Passed to the game as typed. Quotes keep spaces together." />
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
+            <local:LaunchForm x:Name="LaunchForm" Grid.Column="0" />
 
             <!-- Log: read-only rich text, so text can be selected across lines (drag, Ctrl+A) and copied. -->
             <Grid Grid.Column="1">
@@ -284,42 +308,39 @@
                 </Grid.RowDefinitions>
                 <Border BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0" Padding="10,8">
                     <StackPanel Orientation="Horizontal">
-                        <ToggleButton x:Name="InfoFilter" Style="{StaticResource LogFilterButton}" ToolTip="Info lines"
-                                      Click="OnLogFilterChanged">
+                        <ToggleButton x:Name="InfoFilter" Style="{StaticResource LogFilterButton}" ToolTip="Info lines" AutomationProperties.Name="Info lines">
                             <StackPanel Orientation="Horizontal">
                                 <Viewbox Width="14" Height="14" Margin="0,0,6,0">
                                     <Path Width="24" Height="24" Data="{StaticResource InfoIcon}" StrokeThickness="2"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
                                           StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </Viewbox>
-                                <TextBlock x:Name="InfoCount" Text="0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                <TextBlock x:Name="InfoCount" Text="0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                             </StackPanel>
                         </ToggleButton>
-                        <ToggleButton x:Name="WarningsFilter" Style="{StaticResource LogFilterButton}" ToolTip="Warnings"
-                                      Click="OnLogFilterChanged">
+                        <ToggleButton x:Name="WarningsFilter" Style="{StaticResource LogFilterButton}" ToolTip="Warnings" AutomationProperties.Name="Warnings">
                             <StackPanel Orientation="Horizontal">
                                 <Viewbox Width="14" Height="14" Margin="0,0,6,0">
                                     <Path Width="24" Height="24" Data="{StaticResource WarningIcon}" StrokeThickness="2"
                                           Stroke="{StaticResource WarningBrush}"
                                           StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </Viewbox>
-                                <TextBlock x:Name="WarningsCount" Text="0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                <TextBlock x:Name="WarningsCount" Text="0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                             </StackPanel>
                         </ToggleButton>
-                        <ToggleButton x:Name="ErrorsFilter" Style="{StaticResource LogFilterButton}" ToolTip="Errors"
-                                      Click="OnLogFilterChanged">
+                        <ToggleButton x:Name="ErrorsFilter" Style="{StaticResource LogFilterButton}" ToolTip="Errors" AutomationProperties.Name="Errors">
                             <StackPanel Orientation="Horizontal">
                                 <Viewbox Width="14" Height="14" Margin="0,0,6,0">
                                     <Path Width="24" Height="24" Data="{StaticResource ErrorIcon}" StrokeThickness="2"
                                           Stroke="{StaticResource ErrorBrush}"
                                           StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </Viewbox>
-                                <TextBlock x:Name="ErrorsCount" Text="0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                <TextBlock x:Name="ErrorsCount" Text="0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
                             </StackPanel>
                         </ToggleButton>
                     </StackPanel>
                 </Border>
-                <RichTextBox x:Name="Log" Grid.Row="1"
+                <RichTextBox x:Name="LogBox" Grid.Row="1"
                              IsReadOnly="True"
                              IsReadOnlyCaretVisible="False"
                              Background="{StaticResource PanelBrush}"
@@ -394,11 +415,11 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Style="{StaticResource IconButton}" Content="{StaticResource TrashIcon}" Margin="0,0,8,0"
-                            ToolTip="Clear the log" Click="ClearLog" />
+                            ToolTip="Clear the log" AutomationProperties.Name="Clear the log" Click="ClearLog" />
                     <Button Style="{StaticResource IconButton}" Content="{StaticResource LogIcon}" Margin="0,0,8,0"
-                            ToolTip="Open the logs folder (crash logs)" Click="OpenLogs" />
+                            ToolTip="Open the logs folder (crash logs)" AutomationProperties.Name="Open the logs folder (crash logs)" Click="OpenLogs" />
                     <Button Style="{StaticResource IconButton}" Content="{StaticResource FolderIcon}" Margin="0,0,16,0"
-                            ToolTip="Open the dist folder (built exe and zips)" Click="OpenDist" />
+                            ToolTip="Open the dist folder (built exe and zips)" AutomationProperties.Name="Open the dist folder (built exe and zips)" Click="OpenDist" />
                     <Button x:Name="BuildExeButton" Margin="0,0,8,0" Click="BuildExe"
                             ToolTip="Publish a self-contained Release build to dist, smoke test it and zip it.">
                         <StackPanel Orientation="Horizontal">

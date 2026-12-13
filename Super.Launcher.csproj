@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Resource Include="app.ico" />
     <InternalsVisibleTo Include="Super.Launcher.Tests" />
   </ItemGroup>
 

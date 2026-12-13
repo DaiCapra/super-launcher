@@ -8,7 +8,7 @@ public class LaunchPlanTests
     {
         Name = "Erdenstone",
         GameProject = "src/Erdenstone/Erdenstone.csproj",
-        LibraryProjects = ["src/EventBus/EventBus.csproj", "src/SparrowCore/SparrowCore.csproj", "src/Artmann.Terminal/Artmann.Terminal.csproj"],
+        LibraryProjects = ["src/EventBus/EventBus.csproj", "src/Erdenstone.Core/Erdenstone.Core.csproj", "src/Artmann.Terminal/Artmann.Terminal.csproj"],
     });
 
     private static LaunchState State(string saved = "stamp", string savedRestore = "stamp", bool cooked = true) =>
@@ -34,7 +34,7 @@ public class LaunchPlanTests
             Sources = Libraries("g2", "g", ("e", "e"), ("s2", "s"), ("t", "t")),
         });
 
-        Assert.Equal(["Build SparrowCore", "Build game"], plan.Build.Select(step => step.Label));
+        Assert.Equal(["Build Erdenstone.Core", "Build game"], plan.Build.Select(step => step.Label));
         Assert.Equal(Erdenstone.LibraryFolders[1], plan.Build[0].Arguments[1]);
     }
 
@@ -46,7 +46,7 @@ public class LaunchPlanTests
             Sources = Libraries("g2", "g", ("e2", "e"), ("s2", "s"), ("t2", "t")),
         });
 
-        Assert.Equal(["Build EventBus", "Build SparrowCore", "Build Artmann.Terminal", "Build game"], plan.Build.Select(step => step.Label));
+        Assert.Equal(["Build EventBus", "Build Erdenstone.Core", "Build Artmann.Terminal", "Build game"], plan.Build.Select(step => step.Label));
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public class LaunchPlanTests
         var step = Assert.Single(plan.Build);
         Assert.Equal("Full build", step.Label);
         Assert.Equal(4, step.SourceStamps!.Count);
-        Assert.Equal("s", step.SourceStamps[Erdenstone.LibraryStampFile("src/SparrowCore/SparrowCore.csproj", "Debug")]);
+        Assert.Equal("s", step.SourceStamps[Erdenstone.LibraryStampFile("src/Erdenstone.Core/Erdenstone.Core.csproj", "Debug")]);
         Assert.Equal("t", step.SourceStamps[Erdenstone.LibraryStampFile("src/Artmann.Terminal/Artmann.Terminal.csproj", "Debug")]);
         Assert.Equal("g", step.SourceStamps[Erdenstone.SourcesStampFile("game", "Debug")]);
     }
@@ -68,44 +68,30 @@ public class LaunchPlanTests
     [Fact]
     public void Editing_First_Library_Changes_Later_Stamps()
     {
-        string root = NewRepo();
-        try
-        {
-            var paths = RepoAt(root);
-            var before = LaunchPlan.Sources(paths, "Debug");
+        using var repo = NewRepo();
+        var paths = RepoAt(repo.Root);
+        var before = LaunchPlan.Sources(paths, "Debug");
 
-            File.WriteAllText(Path.Combine(root, "libs", "A", "file.cs"), "changed");
-            var after = LaunchPlan.Sources(paths, "Debug");
+        repo.Write(Path.Combine("libs", "A", "file.cs"), "changed");
+        var after = LaunchPlan.Sources(paths, "Debug");
 
-            Assert.NotEqual(before.Libraries[0].Now, after.Libraries[0].Now);
-            Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
-            Assert.NotEqual(before.Game, after.Game);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.NotEqual(before.Libraries[0].Now, after.Libraries[0].Now);
+        Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
+        Assert.NotEqual(before.Game, after.Game);
     }
 
     [Fact]
     public void Editing_Last_Library_Keeps_Earlier_Stamps()
     {
-        string root = NewRepo();
-        try
-        {
-            var paths = RepoAt(root);
-            var before = LaunchPlan.Sources(paths, "Debug");
+        using var repo = NewRepo();
+        var paths = RepoAt(repo.Root);
+        var before = LaunchPlan.Sources(paths, "Debug");
 
-            File.WriteAllText(Path.Combine(root, "libs", "B", "file.cs"), "changed");
-            var after = LaunchPlan.Sources(paths, "Debug");
+        repo.Write(Path.Combine("libs", "B", "file.cs"), "changed");
+        var after = LaunchPlan.Sources(paths, "Debug");
 
-            Assert.Equal(before.Libraries[0].Now, after.Libraries[0].Now);
-            Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(before.Libraries[0].Now, after.Libraries[0].Now);
+        Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
     }
 
     private static RepoPaths RepoAt(string root) => new(root, new GameProfile
@@ -116,16 +102,15 @@ public class LaunchPlanTests
     });
 
     // A repo with a game folder and two library folders, each holding one file.
-    private static string NewRepo()
+    private static TempFolder NewRepo()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        var repo = new TempFolder();
         foreach (string folder in new[] { "src/Game", "libs/A", "libs/B" })
         {
-            Directory.CreateDirectory(Path.Combine(root, folder));
-            File.WriteAllText(Path.Combine(root, folder, "file.cs"), "x");
+            repo.Write(Path.Combine(folder, "file.cs"), "x");
         }
 
-        return root;
+        return repo;
     }
 
     [Fact]
@@ -278,6 +263,23 @@ public class LaunchPlanTests
         var plan = LaunchPlan.Create(new LaunchSettings { TieredJit = false }, Paths, State());
 
         Assert.False(plan.Game.Environment.ContainsKey("DOTNET_TieredCompilation"));
+    }
+
+    [Fact]
+    public void Gpu_Crash_Dumps_Load_The_Layer()
+    {
+        var plan = LaunchPlan.Create(new LaunchSettings { GpuCrashDumps = true }, Paths, State());
+
+        Assert.Equal(LaunchPlan.CrashDiagnosticLayer, plan.Game.Environment["VK_INSTANCE_LAYERS"]);
+        Assert.Equal(Path.Combine(Paths.Root, "logs", "gpu"), plan.Game.Environment["CDL_OUTPUT_PATH"]);
+    }
+
+    [Fact]
+    public void Gpu_Crash_Dumps_Off_Leaves_Environment_Alone()
+    {
+        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+
+        Assert.False(plan.Game.Environment.ContainsKey("VK_INSTANCE_LAYERS"));
     }
 
     [Fact]

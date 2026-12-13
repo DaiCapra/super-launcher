@@ -23,6 +23,27 @@ public class SettingsDocumentTests
     }
 
     [Fact]
+    public void A_Vector_Is_Two_To_Four_Numbers()
+    {
+        Assert.True(SettingsDocument.IsVector(JsonNode.Parse("[40, 2, 40]")));
+        Assert.True(SettingsDocument.IsVector(JsonNode.Parse("[0.5, -1]")));
+        Assert.False(SettingsDocument.IsVector(JsonNode.Parse("[1]")));
+        Assert.False(SettingsDocument.IsVector(JsonNode.Parse("[1, 2, 3, 4, 5]")));
+        Assert.False(SettingsDocument.IsVector(JsonNode.Parse("""[1, "2"]""")));
+    }
+
+    [Fact]
+    public void Saving_Keeps_Vectors_On_One_Line()
+    {
+        string text = "{\r\n  \"world\": [40, 2, 40],\r\n  \"scale\": [0.5, -1.0e3],\r\n  \"steps\": [\r\n    1,\r\n    2,\r\n    3,\r\n    4,\r\n    5\r\n  ],\r\n  \"name\": \"[1,\\n2]\"\r\n}";
+        var document = SettingsDocument.Parse("a.json", text);
+
+        Assert.True(document.Set("world", JsonNode.Parse("[40, 2, 60]")));
+
+        Assert.Equal(text.Replace("[40, 2, 40]", "[40, 2, 60]"), document.Text());
+    }
+
+    [Fact]
     public void An_Edit_Changes_Only_Its_Line()
     {
         var document = SettingsDocument.Parse("game.json", Game);
@@ -55,14 +76,32 @@ public class SettingsDocumentTests
     [Theory]
     [InlineData("3", "7", "7")]
     [InlineData("3", "7.5", null)]
-    [InlineData("1.0", "7", "7")]
+    [InlineData("1.0", "7", "7.0")]
     [InlineData("1.0", "0.25", "0.25")]
+    [InlineData("1.0", "0,25", "0.25")]
+    [InlineData("1.0", "1,000,5", null)]
+    [InlineData("3", "7,5", null)]
     [InlineData("1.0", "abc", null)]
     [InlineData("1.0", "+1", null)]
     [InlineData("1.0", "NaN", null)]
     public void Numbers_Keep_A_Whole_Field_Whole(string current, string typed, string? expected)
     {
         Assert.Equal(expected, SettingsDocument.Number(typed, JsonNode.Parse(current))?.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("0.5", "2", "1.0")]
+    [InlineData("0.5", "-2", "-1.0")]
+    [InlineData("4", "0,5", "2")]
+    [InlineData("3", "0.5", null)]
+    [InlineData("9223372036854775807", "1", "9223372036854775807")]
+    [InlineData("9223372036854775807", "2", null)]
+    [InlineData("1e308", "2", null)]
+    [InlineData("0.5", "", null)]
+    [InlineData("0.5", "NaN", null)]
+    public void Multiplication_Preserves_The_Number_Kind(string current, string factor, string? expected)
+    {
+        Assert.Equal(expected, SettingsDocument.MultiplyNumber(factor, JsonNode.Parse(current))?.ToJsonString());
     }
 
     [Fact]
@@ -76,23 +115,16 @@ public class SettingsDocumentTests
     [Fact]
     public void Save_Writes_The_File_And_Clears_Dirty()
     {
-        string path = Path.Combine(Path.GetTempPath(), $"settings-{Guid.NewGuid():N}.json");
-        try
-        {
-            File.WriteAllText(path, Game);
-            var document = SettingsDocument.Load(path);
-            document.Set("godMode", JsonValue.Create(true));
+        using var temp = new TempFolder();
+        string path = temp.Write("settings.json", Game);
+        var document = SettingsDocument.Load(path);
+        document.Set("godMode", JsonValue.Create(true));
 
-            document.Save();
+        document.Save();
 
-            Assert.False(document.Dirty);
-            Assert.False(document.ChangedOnDisk);
-            Assert.Equal(Game.Replace("\"godMode\": false", "\"godMode\": true"), File.ReadAllText(path));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.False(document.Dirty);
+        Assert.False(document.ChangedOnDisk);
+        Assert.Equal(Game.Replace("\"godMode\": false", "\"godMode\": true"), File.ReadAllText(path));
     }
 
     [Fact]

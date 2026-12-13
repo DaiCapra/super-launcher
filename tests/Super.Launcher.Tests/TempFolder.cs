@@ -1,0 +1,20 @@
+namespace Super.Launcher.Tests;
+
+// A new, empty folder under the temp folder, deleted with everything in it on Dispose.
+internal sealed class TempFolder : IDisposable
+{
+    public TempFolder() => Directory.CreateDirectory(Root);
+
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+
+    // Writes text to a file under the folder, making its folders, and returns its full path.
+    public string Write(string relative, string text)
+    {
+        string file = Path.Combine(Root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, text);
+        return file;
+    }
+
+    public void Dispose() => Directory.Delete(Root, recursive: true);
+}
