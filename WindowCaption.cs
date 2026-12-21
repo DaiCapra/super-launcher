@@ -1,7 +1,10 @@
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
-using System.Windows.Input;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 namespace Super.Launcher;
 
@@ -9,25 +12,30 @@ namespace Super.Launcher;
 // caption buttons minimize, maximize or restore, and close.
 public static class WindowCaption
 {
-    public static void Install(Window window, UIElement titleBar, Button minimize, Button maximize, Button close)
+    public static void Install(Window window, Control titleBar, Button minimize, Button maximize, Button close)
     {
-        titleBar.MouseLeftButtonDown += (_, e) => Drag(window, e);
+        titleBar.PointerPressed += (_, e) => Drag(window, titleBar, e);
         minimize.Click += (_, _) => window.WindowState = WindowState.Minimized;
         maximize.Click += (_, _) => ToggleMaximize(window);
         close.Click += (_, _) => window.Close();
-        window.StateChanged += (_, _) =>
+        window.PropertyChanged += (_, e) =>
         {
+            if (e.Property != Window.WindowStateProperty)
+            {
+                return;
+            }
+
             bool maximized = window.WindowState == WindowState.Maximized;
-            maximize.Content = maximized ? "\uE923" : "\uE922";
+            maximize.Content = window.FindResource(maximized ? "RestoreIcon" : "MaximizeIcon");
             string action = maximized ? "Restore" : "Maximize";
-            maximize.ToolTip = action;
+            ToolTip.SetTip(maximize, action);
             AutomationProperties.SetName(maximize, action);
         };
     }
 
-    private static void Drag(Window window, MouseButtonEventArgs e)
+    private static void Drag(Window window, Control titleBar, PointerPressedEventArgs e)
     {
-        if (e.ButtonState != MouseButtonState.Pressed)
+        if (!e.GetCurrentPoint(titleBar).Properties.IsLeftButtonPressed || e.Handled || IsInteractive(e.Source, titleBar))
         {
             return;
         }
@@ -38,24 +46,22 @@ public static class WindowCaption
             return;
         }
 
-        if (window.WindowState == WindowState.Maximized)
-        {
-            RestoreUnderCursor(window, e);
-        }
-
-        window.DragMove();
+        // The system restores a maximized window under the cursor, as its own title bar does.
+        window.BeginMoveDrag(e);
     }
 
-    // Restores a maximized window so it sits under the cursor, as the native title bar does.
-    private static void RestoreUnderCursor(Window window, MouseButtonEventArgs e)
+    // A click on a button, a tab or the start box belongs to it, not to the title bar.
+    private static bool IsInteractive(object? source, Control titleBar)
     {
-        var position = e.GetPosition(window);
-        double ratio = position.X / window.ActualWidth;
-        var screen = PresentationSource.FromVisual(window)?.CompositionTarget?.TransformFromDevice.Transform(window.PointToScreen(position))
-            ?? window.PointToScreen(position);
-        window.WindowState = WindowState.Normal;
-        window.Left = screen.X - window.RestoreBounds.Width * ratio;
-        window.Top = screen.Y - 16;
+        for (var visual = source as Visual; visual is not null && visual != titleBar; visual = visual.GetVisualParent())
+        {
+            if (visual is Button or RadioButton or ComboBox or TextBox or ToggleButton)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ToggleMaximize(Window window) =>

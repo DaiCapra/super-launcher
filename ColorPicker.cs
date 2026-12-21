@@ -1,9 +1,10 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -13,20 +14,20 @@ internal sealed class ColorPicker
 {
     private static readonly string[] Channels = ["r", "g", "b", "a"];
 
-    private readonly Popup _popup = new() { Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4 };
+    private readonly Popup _popup = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true, VerticalOffset = 4 };
     private readonly Dictionary<string, Slider> _sliders = [];
     private readonly Dictionary<string, TextBlock> _values = [];
     private readonly Border _preview = new() { Height = 28, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 8) };
     private readonly TextBox _hex = new() { Width = 96 };
     private readonly Button _remove = new() { Content = "Remove", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
-    private readonly Brush _fieldBorder;
-    private readonly Brush _error;
+    private readonly IBrush _fieldBorder;
+    private readonly IBrush _error;
     private JsonObject _color = [];
     private Action<JsonObject>? _changed;
     private Action? _removed;
     private bool _showing;
 
-    public ColorPicker(FrameworkElement resources)
+    public ColorPicker(Control resources)
     {
         _fieldBorder = resources.ThemeBrush("FieldBorderBrush");
         _error = resources.ThemeBrush("ErrorBrush");
@@ -36,11 +37,15 @@ internal sealed class ColorPicker
         panel.Children.Add(_preview);
         foreach (string channel in Channels)
         {
-            var slider = new Slider { Minimum = 0, Maximum = 1, SmallChange = 0.01, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center };
+            // Fluent's slider is 32 px high with room for tick marks; WPF's rows are 21 px, with the line's 2 px margins. The
+            // video's thin seek bar suits, and unlike there these take the keyboard.
+            var slider = new Slider { Minimum = 0, Maximum = 1, SmallChange = 0.01, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center, Height = 18, Focusable = true };
+            slider.Classes.Add("SeekSlider");
             var value = new TextBlock { Width = 44, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
             var name = new TextBlock { Text = channel, Width = 16, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
             var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
             DockPanel.SetDock(value, Dock.Right);
+            DockPanel.SetDock(name, Dock.Left);
             line.Children.Add(name);
             line.Children.Add(value);
             line.Children.Add(slider);
@@ -62,16 +67,30 @@ internal sealed class ColorPicker
         foot.Children.Add(_hex);
         foot.Children.Add(_remove);
         panel.Children.Add(foot);
-        _hex.ToolTip = "#RRGGBB or #RRGGBBAA";
-        _hex.TextChanged += (_, _) => HexTyped();
+        ToolTip.SetTip(_hex, "#RRGGBB or #RRGGBBAA");
+        _hex.WhenTextChanges(HexTyped);
         _remove.Click += (_, _) =>
         {
             var removed = _removed;
             Close();
             removed?.Invoke();
         };
+        var accent = resources.ThemeBrush("AccentBrush");
         _popup.Child = new Border
         {
+            // The sliders take the launcher's accent in place of Fluent's blue.
+            Resources =
+            {
+                ["SliderThumbBackground"] = accent,
+                ["SliderThumbBackgroundPointerOver"] = resources.ThemeBrush("AccentHoverBrush"),
+                ["SliderThumbBackgroundPressed"] = resources.ThemeBrush("AccentPressedBrush"),
+                ["SliderTrackValueFill"] = accent,
+                ["SliderTrackValueFillPointerOver"] = accent,
+                ["SliderTrackValueFillPressed"] = accent,
+                ["SliderTrackFill"] = resources.ThemeBrush("FieldBorderBrush"),
+                ["SliderTrackFillPointerOver"] = resources.ThemeBrush("FieldBorderBrush"),
+                ["SliderTrackFillPressed"] = resources.ThemeBrush("FieldBorderBrush"),
+            },
             Child = panel,
             Padding = new Thickness(12),
             CornerRadius = new CornerRadius(6),
@@ -86,14 +105,19 @@ internal sealed class ColorPicker
         };
     }
 
+    // The popup, which the form holds in its tree: a popup outside the tree has nothing to hang from.
+    public Popup Popup => _popup;
+
+    public bool IsOpen => _popup.IsOpen;
+
     // Opens under target on a copy of color. changed gets each new colour; removed, when given, adds a Remove button.
-    public void Open(UIElement target, JsonObject color, Action<JsonObject> changed, Action? removed = null)
+    public void Open(Control target, JsonObject color, Action<JsonObject> changed, Action? removed = null)
     {
         Close();
         _color = (JsonObject)color.DeepClone();
         _changed = changed;
         _removed = removed;
-        _remove.Visibility = removed is null ? Visibility.Collapsed : Visibility.Visible;
+        _remove.IsVisible = removed is not null;
         Show(hex: true);
         _popup.PlacementTarget = target;
         _popup.IsOpen = true;
@@ -101,7 +125,7 @@ internal sealed class ColorPicker
 
     public void Close() => _popup.IsOpen = false;
 
-    public static Brush Brush(JsonObject? color) => new SolidColorBrush(Color.FromArgb(Byte(color, "a"), Byte(color, "r"), Byte(color, "g"), Byte(color, "b")));
+    public static IBrush Brush(JsonObject? color) => Theme.Frozen(Color.FromArgb(Byte(color, "a"), Byte(color, "r"), Byte(color, "g"), Byte(color, "b")));
 
     public static string Hex(JsonObject? color) => $"#{Byte(color, "r"):X2}{Byte(color, "g"):X2}{Byte(color, "b"):X2}{Byte(color, "a"):X2}";
 
@@ -154,13 +178,26 @@ internal sealed class ColorPicker
             return;
         }
 
-        var bytes = ParseHex(_hex.Text);
-        _hex.BorderBrush = bytes is null ? _error : _fieldBorder;
+        var bytes = ParseHex(_hex.Text ?? "");
+        MarkHex(bytes is null);
         if (bytes is not null)
         {
             _color = WithBytes(_color, bytes);
             Show(hex: false);
             _changed?.Invoke(Copy());
+        }
+    }
+
+    // An invalid hex marks the box; a valid one gives its own border back, which the focus and hover styles then colour.
+    private void MarkHex(bool invalid)
+    {
+        if (invalid)
+        {
+            _hex.BorderBrush = _error;
+        }
+        else
+        {
+            _hex.ClearValue(TemplatedControl.BorderBrushProperty);
         }
     }
 
@@ -177,7 +214,7 @@ internal sealed class ColorPicker
         if (hex)
         {
             _hex.Text = Hex(_color);
-            _hex.BorderBrush = _fieldBorder;
+            MarkHex(false);
         }
 
         _preview.Background = Brush(_color);

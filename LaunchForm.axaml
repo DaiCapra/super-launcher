@@ -1,0 +1,47 @@
+<UserControl x:Class="Super.Launcher.LaunchForm"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,1,0" Background="{DynamicResource WindowBrush}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,4,20,16">
+            <StackPanel>
+                <TextBlock Text="MODE" Classes="SectionHeader" />
+                <RadioButton x:Name="RunMode" Content="Run" GroupName="Mode" IsChecked="True"
+                             ToolTip.Tip="Build what changed and start the game. Code changes need a restart." />
+                <RadioButton x:Name="HotReloadMode" Content="Hot reload" GroupName="Mode"
+                             ToolTip.Tip="dotnet watch: saved C# changes apply to the running game." />
+                <RadioButton x:Name="LoadSaveMode" Content="Hot reload from the latest save" GroupName="Mode"
+                             ToolTip.Tip="Hot reload with --load. Without a save the game starts a new world." />
+
+                <TextBlock Text="BUILD" Classes="SectionHeader" />
+                <CheckBox x:Name="ReleaseBox" Content="Release game"
+                          ToolTip.Tip="Build the game in Release, to judge real frame times. Run only." />
+                <CheckBox x:Name="ForceFullBox" Content="Force full build"
+                          ToolTip.Tip="Build the library and Super too and restore, even if nothing changed. Clears itself after a run." />
+                <CheckBox x:Name="TieredJitBox" Content="Tiered JIT (starts faster)"
+                          ToolTip.Tip="About 0.5 s faster start. Off: the same seed always draws the same picture." />
+
+                <TextBlock Text="GAME" Classes="SectionHeader" />
+                <CheckBox x:Name="EmbedBox" Content="Play in launcher"
+                          ToolTip.Tip="Show the game's window in the Game tab instead of its own window." />
+                <CheckBox x:Name="GpuCrashDumpsBox" Content="GPU crash dumps"
+                          ToolTip.Tip="Run with the Vulkan SDK's Crash Diagnostic Layer. A lost GPU device writes a dump to logs/gpu. A bit slower." />
+                <StackPanel x:Name="SwitchPanel" Margin="0,0,0,8" />
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock x:Name="ConfigurationLabel" Text="Setup" Classes="FieldLabel" Margin="0,0,10,8" />
+                    <ComboBox x:Name="ConfigurationBox" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch"
+                              ToolTip.Tip="A configuration from launcher.json: fills the fields it sets and adds its arguments." />
+                    <TextBlock Grid.Row="1" Text="Seed" Classes="FieldLabel" Margin="0,0,10,8" />
+                    <TextBox x:Name="SeedBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" ToolTip.Tip="--seed. Empty picks one at random." />
+                    <TextBlock x:Name="RendererLabel" Grid.Row="2" Text="Renderer" Classes="FieldLabel" Margin="0,0,10,8" />
+                    <ComboBox x:Name="RendererBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch" />
+                    <TextBlock Grid.Row="3" Text="Graphics" Classes="FieldLabel" Margin="0,0,10,8" />
+                    <ComboBox x:Name="GraphicsBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch" ToolTip.Tip="--graphics" />
+                    <TextBlock Grid.Row="4" Text="Debug" Classes="FieldLabel" Margin="0,0,10,8" />
+                    <TextBox x:Name="DebugBox" Grid.Row="4" Grid.Column="1" Margin="0,0,0,8" ToolTip.Tip="--debug channels, comma separated" />
+                </Grid>
+                <TextBlock Text="Extra arguments" Classes="FieldLabel" Margin="0,2,0,6" />
+                <TextBox x:Name="ExtraArgsBox" ToolTip.Tip="Passed to the game as typed. Quotes keep spaces together." />
+            </StackPanel>
+        </ScrollViewer>
+    </Border>
+</UserControl>

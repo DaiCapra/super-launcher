@@ -1,7 +1,7 @@
-using System.IO;
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -9,21 +9,24 @@ namespace Super.Launcher;
 // picks it with "kind" in launcher.json.
 internal interface ISettingsPage
 {
-    FrameworkElement View { get; }
+    Control View { get; }
 
     // The tab was opened: show what's on disk now, if something else changed it.
     void Shown();
 
     void Filter(string query);
+
+    // Writes what the page holds back itself (pages saving through SettingsFiles have nothing to add).
+    void Flush() { }
 }
 
-internal sealed record SettingsPageContext(SettingsTabProfile Tab, SettingsProfile Profile, SettingsFiles Files, FrameworkElement Resources);
+internal sealed record SettingsPageContext(SettingsTabProfile Tab, SettingsProfile Profile, SettingsFiles Files, Control Resources);
 
 internal static class SettingsPages
 {
-    public const string File = "file";
-    public const string Overrides = "overrides";
-    public const string Curves = "curves";
+    public const string File = SettingsKind.File;
+    public const string Overrides = SettingsKind.Overrides;
+    public const string Curves = SettingsKind.Curves;
 
     public static readonly Dictionary<string, Func<SettingsPageContext, ISettingsPage>> Kinds = new()
     {
@@ -70,10 +73,9 @@ internal sealed class FileSettingsPage(SettingsPageContext context) : SettingsPa
 // only pinned fields reach the game. A group with a pinned field is bold too, and its reset button resets them all.
 internal sealed class OverrideSettingsPage : SettingsPage
 {
-    private readonly CheckBox _enabled = new() { Content = "Enabled", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center,
-        ToolTip = "Off, the game ignores every override." };
-    private readonly Button _resetAll = new() { Content = "Reset all", ToolTip = "Every field back to the truth file's value." };
-    private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+    private readonly CheckBox _enabled = new() { Content = "Enabled", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly Button _resetAll = new() { Content = "Reset all" };
+    private readonly TextBlock _count = new() { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
 
     // Each field's and group's reset button, with the fields it resets.
     private readonly List<(Button Button, IReadOnlyList<FieldRow> Rows)> _resets = [];
@@ -82,14 +84,15 @@ internal sealed class OverrideSettingsPage : SettingsPage
 
     public OverrideSettingsPage(SettingsPageContext context) : base(context)
     {
-        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 4) };
+        ToolTip.SetTip(_enabled, "Off, the game ignores every override.");
+        ToolTip.SetTip(_resetAll, "Every field back to the truth file's value.");
+        var toolbar = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 4) };
         toolbar.Children.Add(_enabled);
         toolbar.Children.Add(_resetAll);
         toolbar.Children.Add(_count);
         _count.Foreground = Brush("SecondaryTextBrush");
         AddToolbar(toolbar);
-        _enabled.Checked += (_, _) => SetEnabled(true);
-        _enabled.Unchecked += (_, _) => SetEnabled(false);
+        _enabled.IsCheckedChanged += (_, _) => SetEnabled(_enabled.IsChecked == true);
         _resetAll.Click += (_, _) =>
         {
             _overrides?.ResetAll();
@@ -151,7 +154,7 @@ internal sealed class OverrideSettingsPage : SettingsPage
     // Writes the override file as a copy of truth, for a tab whose file doesn't exist yet.
     private Button CreateButton(SettingsDocument truth, string truthFile)
     {
-        var create = new Button { Content = $"Create from {Path.GetFileName(truthFile)}", HorizontalAlignment = HorizontalAlignment.Left };
+        var create = new Button { Content = $"Create from {Path.GetFileName(truthFile)}", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         create.Click += (_, _) =>
         {
             Context.Files.Add(OverrideDocument.CreateFrom(truth, Context.Files.FullPath(Context.Tab.File)));
@@ -183,7 +186,9 @@ internal sealed class OverrideSettingsPage : SettingsPage
     // A reset button for a field or a group: it shows while one of rows is pinned, and resets them.
     private void AddReset(Panel trailing, string toolTip, IReadOnlyList<FieldRow> rows)
     {
-        var reset = new Button { Content = "↺", Padding = new Thickness(8, 0, 8, 0), MinWidth = 0, ToolTip = toolTip, Visibility = Visibility.Hidden };
+        // Hidden but keeping its space, so the rows don't shift when a field is pinned.
+        var reset = new Button { Content = "↺", Padding = new Thickness(8, 0, 8, 0), MinWidth = 0, Opacity = 0, IsHitTestVisible = false };
+        ToolTip.SetTip(reset, toolTip);
         AutomationProperties.SetName(reset, toolTip);
         reset.Click += (_, _) =>
         {
@@ -212,18 +217,20 @@ internal sealed class OverrideSettingsPage : SettingsPage
         foreach (var row in Form?.Rows ?? [])
         {
             bool on = pinned.Contains(row.Path);
-            row.Label.FontWeight = on ? FontWeights.Bold : FontWeights.Normal;
+            row.Label.FontWeight = on ? FontWeight.Bold : FontWeight.Normal;
             row.Label.Foreground = Brush(on ? "TextBrush" : "SecondaryTextBrush");
         }
 
         foreach (var group in Form?.Groups ?? [])
         {
-            group.Label.FontWeight = group.Rows.Any(row => pinned.Contains(row.Path)) ? FontWeights.Bold : FontWeights.SemiBold;
+            group.Label.FontWeight = group.Rows.Any(row => pinned.Contains(row.Path)) ? FontWeight.Bold : FontWeight.SemiBold;
         }
 
         foreach (var (reset, rows) in _resets)
         {
-            reset.Visibility = rows.Any(row => pinned.Contains(row.Path)) ? Visibility.Visible : Visibility.Hidden;
+            bool show = rows.Any(row => pinned.Contains(row.Path));
+            reset.Opacity = show ? 1 : 0;
+            reset.IsHitTestVisible = show;
         }
 
         _count.Text = pinned.Count == 1 ? "1 override" : $"{pinned.Count} overrides";

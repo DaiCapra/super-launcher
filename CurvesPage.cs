@@ -1,10 +1,11 @@
-using System.IO;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -24,7 +25,7 @@ internal sealed class CurvesPage : ISettingsPage
     private readonly List<Item> _items = [];
     private readonly List<(TextBlock Header, string File)> _headers = [];
     private readonly DispatcherTimer _save;
-    private readonly Brush _secondary;
+    private readonly IBrush _secondary;
     private (string File, string Pointer)? _selected;
     private string _query = "";
 
@@ -33,7 +34,7 @@ internal sealed class CurvesPage : ISettingsPage
         _context = context;
         _secondary = FindBrush("SecondaryTextBrush");
         _editor = new CurveEditor(context.Resources, Apply, Revert);
-        _save = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Save(), context.Resources.Dispatcher);
+        _save = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Save());
         _save.Stop();
 
         if (context.Tab.Note is { } note)
@@ -43,22 +44,29 @@ internal sealed class CurvesPage : ISettingsPage
             _view.Children.Add(text);
         }
 
-        var columns = new Grid { ColumnDefinitions = { new() { Width = new GridLength(340) }, new() { Width = new GridLength(1, GridUnitType.Star) } } };
+        var columns = new Grid { ColumnDefinitions = { new ColumnDefinition(340, GridUnitType.Pixel), new ColumnDefinition(1, GridUnitType.Star) } };
         columns.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var right = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0) };
         Grid.SetColumn(right, 1);
         columns.Children.Add(right);
         _view.Children.Add(columns);
 
-        _view.IsVisibleChanged += (_, _) => Visible(_view.IsVisible);
-        _view.Unloaded += (_, _) => Save();
+        // Another settings tab took the page's place, or the window closed. Leaving the Settings tab itself flushes.
+        _view.DetachedFromVisualTree += (_, _) =>
+        {
+            _editor.Play(false);
+            Save();
+        };
     }
 
-    public FrameworkElement View => _view;
+    public Control View => _view;
+
+    public CurveEditor Editor => _editor;
 
     public void Shown()
     {
         Save();
+        _editor.Play(true);
         var problems = new List<string>();
         foreach (string file in _context.Tab.AllFiles)
         {
@@ -80,23 +88,25 @@ internal sealed class CurvesPage : ISettingsPage
         Select(_selected is { } selected && _items.Any(item => item.Key == selected) ? selected : _items.FirstOrDefault()?.Key);
     }
 
+    public void Flush() => Save();
+
     public void Filter(string query)
     {
         _query = query.Trim().ToLowerInvariant();
         foreach (var item in _items)
         {
-            item.Element.Visibility = _query == "" || item.SearchText.Contains(_query) ? Visibility.Visible : Visibility.Collapsed;
+            item.Element.IsVisible = _query == "" || item.SearchText.Contains(_query);
         }
 
         foreach (var (header, file) in _headers)
         {
-            header.Visibility = _items.Any(item => item.Key.File == file && item.Element.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
+            header.IsVisible = _items.Any(item => item.Key.File == file && item.Element.IsVisible);
         }
     }
 
     private CurveEntry? Current => _selected is { } selected && _files.TryGetValue(selected.File, out var file) ? file.Find(selected.Pointer) : null;
 
-    private Brush FindBrush(string key) => _context.Resources.ThemeBrush(key);
+    private IBrush FindBrush(string key) => _context.Resources.ThemeBrush(key);
 
     private void BuildList(List<string> problems)
     {
@@ -115,7 +125,9 @@ internal sealed class CurvesPage : ISettingsPage
                 continue;
             }
 
-            var header = new TextBlock { Text = Path.GetFileName(file), ToolTip = file, Style = _context.Resources.ThemeStyle("SectionHeader") };
+            var header = new TextBlock { Text = Path.GetFileName(file) };
+            header.ThemeClass("SectionHeader");
+            ToolTip.SetTip(header, file);
             _list.Children.Add(header);
             _headers.Add((header, file));
             if (open.Entries.Count == 0)
@@ -149,13 +161,19 @@ internal sealed class CurvesPage : ISettingsPage
         text.Children.Add(summary);
         DockPanel.SetDock(graph, Dock.Left);
         var element = new Border { Child = new DockPanel { Children = { graph, text } }, Padding = new Thickness(6), CornerRadius = new CornerRadius(4),
-            Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Cursor = Cursors.Hand,
-            ToolTip = $"{entry.Label}\n{entry.Detail}".Trim() };
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(element, $"{entry.Label}\n{entry.Detail}".Trim());
         var item = new Item((file, entry.Pointer), element, graph, summary, $"{entry.Label} {entry.Detail} {entry.Shape.Summary} {file}".ToLowerInvariant());
         var hover = FindBrush("HoverBrush");
-        element.MouseLeftButtonUp += (_, _) => Select(item.Key);
-        element.MouseEnter += (_, _) => element.Background = hover;
-        element.MouseLeave += (_, _) => element.Background = Brushes.Transparent;
+        element.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left)
+            {
+                Select(item.Key);
+            }
+        };
+        element.PointerEntered += (_, _) => element.Background = hover;
+        element.PointerExited += (_, _) => element.Background = Brushes.Transparent;
         _items.Add(item);
         _list.Children.Add(element);
     }
@@ -262,14 +280,5 @@ internal sealed class CurvesPage : ISettingsPage
     }
 
     // The editor's dot plays while the tab shows; leaving the tab writes what's pending.
-    private void Visible(bool visible)
-    {
-        _editor.Play(visible);
-        if (!visible)
-        {
-            Save();
-        }
-    }
-
     private sealed record Item((string File, string Pointer) Key, Border Element, CurveGraph Graph, TextBlock Summary, string SearchText);
 }

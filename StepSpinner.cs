@@ -1,7 +1,8 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -13,21 +14,22 @@ public sealed class StepSpinner : Border
     private const double Texel = 3;
     private const double CellSize = 8 * Texel;
     private const double Gap = 2 * Texel;
-    private static readonly Brush CellEdge = Theme.Frozen(Color.FromRgb(0x18, 0x18, 0x1B));
-    private static readonly Brush CellInside = Theme.Frozen(Color.FromRgb(0x22, 0x26, 0x2F));
-    private static readonly Brush FillTop = Theme.Frozen(Color.FromRgb(0x88, 0x83, 0xAD));
-    private static readonly Brush FillBottom = Theme.Frozen(Color.FromRgb(0x6A, 0x66, 0x87));
+    private static readonly IBrush CellEdge = Super.Launcher.Theme.Frozen(Color.FromRgb(0x18, 0x18, 0x1B));
+    private static readonly IBrush CellInside = Super.Launcher.Theme.Frozen(Color.FromRgb(0x22, 0x26, 0x2F));
+    private static readonly IBrush FillTop = Super.Launcher.Theme.Frozen(Color.FromRgb(0x88, 0x83, 0xAD));
+    private static readonly IBrush FillBottom = Super.Launcher.Theme.Frozen(Color.FromRgb(0x6A, 0x66, 0x87));
     private static readonly double[] Trail = [1, 0.55, 0.25];
 
-    private readonly UIElement[] _fills = new UIElement[Cells];
+    private readonly Control[] _fills = new Control[Cells];
     private readonly DispatcherTimer _timer;
+    private readonly VisibleWatch _watch;
     private int _head;
 
     public StepSpinner()
     {
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
-        SnapsToDevicePixels = true;
+        UseLayoutRounding = true;
 
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         for (int i = 0; i < Cells; i++)
@@ -36,28 +38,35 @@ public sealed class StepSpinner : Border
         }
         Child = row;
 
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(110), DispatcherPriority.Render, (_, _) => Step(), Dispatcher);
+        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(110), DispatcherPriority.Render, (_, _) => Step());
         _timer.Stop();
-        IsVisibleChanged += (_, _) =>
-        {
-            if (IsVisible)
-            {
-                _head = 0;
-                Step();
-                _timer.Start();
-            }
-            else
-            {
-                _timer.Stop();
-            }
-        };
+        // Effective visibility: the spinner may be shown by itself but sit in a hidden tab, or out of the window.
+        _watch = new VisibleWatch(this, Sync);
     }
 
-    private UIElement Cell(int index)
+    private void Sync(bool visible)
     {
-        var fill = new Grid { Width = 6 * Texel, Height = 6 * Texel, Opacity = 0 };
-        fill.RowDefinitions.Add(new RowDefinition { Height = new GridLength(4, GridUnitType.Star) });
-        fill.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2, GridUnitType.Star) });
+        if (visible)
+        {
+            _head = 0;
+            Step();
+            _timer.Start();
+        }
+        else
+        {
+            _timer.Stop();
+        }
+    }
+
+    // Whether the sweep is running, for tests.
+    internal bool Running => _timer.IsEnabled;
+
+    // The opacity of each cell's fill, for tests.
+    internal IReadOnlyList<double> Opacities => _fills.Select(fill => fill.Opacity).ToList();
+
+    private Control Cell(int index)
+    {
+        var fill = new Grid { Width = 6 * Texel, Height = 6 * Texel, Opacity = 0, RowDefinitions = new RowDefinitions("4*,2*") };
         var bottom = new Border { Background = FillBottom };
         Grid.SetRow(bottom, 1);
         fill.Children.Add(new Border { Background = FillTop });

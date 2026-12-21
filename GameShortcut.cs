@@ -1,12 +1,14 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
+using Avalonia.Threading;
 using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
 // Routes the launcher's shortcuts even while the Game tab's native child window owns keyboard focus or is closing:
-// § toggles Play and Stop on the Game tab, and Ctrl+Tab switches tabs anywhere in the launcher.
+// § toggles Play and Stop on the Game tab, and Ctrl+Tab switches tabs anywhere in the launcher. Windows only: the hook
+// is a system-wide one, which the launcher's own window never sees keys through while the game has them. Elsewhere the
+// window handles the same keys itself (see MainWindow).
 internal sealed class GameShortcut : IDisposable
 {
     private const int KeyboardHook = 13;
@@ -21,7 +23,7 @@ internal sealed class GameShortcut : IDisposable
     private const int ShiftBit = 1;
     private const int ControlBit = 2;
     private const int AltBit = 4;
-    private readonly MainWindow _window;
+    private readonly Func<IntPtr> _window;
     private readonly Func<bool> _enabled;
     private readonly HookProc _callback;
     private readonly IntPtr _hook;
@@ -29,12 +31,13 @@ internal sealed class GameShortcut : IDisposable
     private readonly Shortcut _switchTab;
     private short _sectionScan;
 
-    public GameShortcut(MainWindow window, Func<bool> enabled, Action togglePlay, Action switchTab)
+    // window is the launcher's top-level handle. The hook calls back on the thread that made it, the UI thread.
+    public GameShortcut(Func<IntPtr> window, Func<bool> enabled, Action togglePlay, Action switchTab)
     {
         _window = window;
         _enabled = enabled;
-        _togglePlay = new Shortcut(window, SectionFires, togglePlay, repeats: false);
-        _switchTab = new Shortcut(window, TabFires, switchTab, repeats: true);
+        _togglePlay = new Shortcut(SectionFires, togglePlay, repeats: false);
+        _switchTab = new Shortcut(TabFires, switchTab, repeats: true);
         _callback = HandleKey;
         _hook = SetWindowsHookEx(KeyboardHook, _callback, GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero)
@@ -76,7 +79,7 @@ internal sealed class GameShortcut : IDisposable
 
     // One shortcut's swallow state: a firing key-down is swallowed and its action posted to the UI thread once;
     // while the key is held, auto-repeat key-downs are swallowed too (and fire again if repeats), and the key-up is swallowed.
-    private sealed class Shortcut(MainWindow window, Func<bool> fires, Action action, bool repeats)
+    private sealed class Shortcut(Func<bool> fires, Action action, bool repeats)
     {
         private bool _consumed;
 
@@ -105,12 +108,13 @@ internal sealed class GameShortcut : IDisposable
                 return _consumed;
             }
             _consumed = true;
-            window.Dispatcher.BeginInvoke(action);
+            Dispatcher.UIThread.Post(action);
             return true;
         }
     }
 
-    private bool LauncherInFront() => GetForegroundWindow() == new WindowInteropHelper(_window).Handle;
+    // The game's window is a child of the launcher's, so the foreground window is the launcher's while it has focus.
+    private bool LauncherInFront() => _window() is var window && window != IntPtr.Zero && GetForegroundWindow() == window;
     private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     public void Dispose() => UnhookWindowsHookEx(_hook);
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);

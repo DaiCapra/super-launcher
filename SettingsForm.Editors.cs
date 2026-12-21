@@ -1,10 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -13,7 +17,7 @@ internal sealed partial class SettingsForm
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
-    private FrameworkElement MakeEditor(FieldRow row, JsonNode? shape)
+    private Control MakeEditor(FieldRow row, JsonNode? shape)
     {
         if (SettingsDocument.IsColor(shape))
         {
@@ -45,8 +49,13 @@ internal sealed partial class SettingsForm
     private CheckBox BoolEditor(FieldRow row)
     {
         var box = new CheckBox { VerticalAlignment = VerticalAlignment.Center };
-        box.Checked += (_, _) => Commit(row, JsonValue.Create(true));
-        box.Unchecked += (_, _) => Commit(row, JsonValue.Create(false));
+        box.IsCheckedChanged += (_, _) =>
+        {
+            if (box.IsChecked is { } on)
+            {
+                Commit(row, JsonValue.Create(on));
+            }
+        };
         row.IsToggle = true;
         row.ShowsWith(() => box.IsChecked = IsOn(row.Path));
         return box;
@@ -62,27 +71,29 @@ internal sealed partial class SettingsForm
     private TextBox NumberBox(double width, Func<JsonNode?> current, Action<TextBox, JsonNode?> commit)
     {
         const string tip = "Replace the value with *2 to double it, then press Enter or Tab.";
-        var box = new TextBox { Width = width, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = tip };
-        box.TextChanged += (_, _) =>
+        var box = new TextBox { Width = width, HorizontalAlignment = HorizontalAlignment.Left };
+        ToolTip.SetTip(box, tip);
+        box.WhenTextChanges(() =>
         {
-            if (box.Text.TrimStart().StartsWith('*'))
+            string text = box.Text ?? "";
+            if (text.TrimStart().StartsWith('*'))
             {
-                box.BorderBrush = Brush("FieldBorderBrush");
-                box.ToolTip = tip;
+                Mark(box, true);
+                ToolTip.SetTip(box, tip);
                 return;
             }
 
-            var value = SettingsDocument.Number(box.Text, current());
+            var value = SettingsDocument.Number(text, current());
             commit(box, value);
             if (value is not null)
             {
-                box.ToolTip = tip;
+                ToolTip.SetTip(box, tip);
             }
-        };
+        });
 
         bool ApplyMultiplier()
         {
-            string text = box.Text.TrimStart();
+            string text = (box.Text ?? "").TrimStart();
             if (!text.StartsWith('*'))
             {
                 return false;
@@ -100,14 +111,15 @@ internal sealed partial class SettingsForm
             return true;
         }
 
-        box.PreviewKeyDown += (_, e) =>
+        // Tunnelling, to see Enter before the box does.
+        box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Enter && ApplyMultiplier())
             {
                 e.Handled = true;
             }
-        };
-        box.LostKeyboardFocus += (_, _) => ApplyMultiplier();
+        }, RoutingStrategies.Tunnel);
+        box.LostFocus += (_, _) => ApplyMultiplier();
         return box;
     }
 
@@ -133,7 +145,7 @@ internal sealed partial class SettingsForm
     private TextBox StringEditor(FieldRow row)
     {
         var box = new TextBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
-        box.TextChanged += (_, _) => Commit(row, JsonValue.Create(box.Text));
+        box.WhenTextChanges(() => Commit(row, JsonValue.Create(box.Text ?? "")));
         row.ShowsWith(() => box.Text = Text(row.Path));
         return box;
     }
@@ -148,11 +160,16 @@ internal sealed partial class SettingsForm
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             MaxHeight = 220,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = (FontFamily)_resources.FindResource("MonoFont"),
+            FontFamily = _resources.ThemeFont("MonoFont"),
+            FontWeight = Theme.MonoWeight,
             FontSize = 12,
         };
-        box.TextChanged += (_, _) => Commit(row, box, ParseJson(box.Text), allowNull: box.Text.Trim() == "null");
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        box.WhenTextChanges(() =>
+        {
+            string text = box.Text ?? "";
+            Commit(row, box, ParseJson(text), allowNull: text.Trim() == "null");
+        });
         row.ShowsWith(() => box.Text = _get(row.Path)?.ToJsonString(Indented) ?? "null");
         return box;
     }
@@ -258,14 +275,24 @@ internal sealed partial class SettingsForm
             }
 
             var add = new Button { Content = "+", Padding = new Thickness(7, 0, 7, 1), MinWidth = 0, Height = 22, Margin = new Thickness(0, 2, 0, 2),
-                ToolTip = "Add a colour" };
+                VerticalContentAlignment = VerticalAlignment.Center };
+            ToolTip.SetTip(add, "Add a colour");
             AutomationProperties.SetName(add, "Add a colour");
             add.Click += (_, _) =>
             {
                 var added = Edited(edited => edited.Add(edited.Count > 0 ? edited[^1]?.DeepClone() : JsonNode.Parse("""{ "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }""")));
                 Commit(row, added);
                 row.Refresh();
-                PickAt((Border)panel.Children[added.Count - 1], added.Count - 1);
+
+                // The new swatch needs its place before the popup can hang from it.
+                int last = added.Count - 1;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (last < panel.Children.Count - 1 && panel.Children[last] is Border fresh)
+                    {
+                        PickAt(fresh, last);
+                    }
+                }, DispatcherPriority.Background);
             };
             panel.Children.Add(add);
         });
@@ -292,17 +319,23 @@ internal sealed partial class SettingsForm
             BorderThickness = new Thickness(1),
             BorderBrush = Brush("FieldBorderBrush"),
             Margin = new Thickness(0, 2, 6, 2),
-            Cursor = Cursors.Hand,
+            Cursor = new Cursor(StandardCursorType.Hand),
         };
         Show(swatch, color);
-        swatch.MouseLeftButtonUp += (_, _) => clicked(swatch);
+        swatch.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left)
+            {
+                clicked(swatch);
+            }
+        };
         return swatch;
     }
 
     private static void Show(Border swatch, JsonObject? color)
     {
         swatch.Background = ColorPicker.Brush(color);
-        swatch.ToolTip = ColorPicker.Hex(color);
+        ToolTip.SetTip(swatch, ColorPicker.Hex(color));
     }
 
     private static JsonNode? ParseJson(string text)

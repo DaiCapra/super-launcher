@@ -1,9 +1,11 @@
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -17,18 +19,21 @@ internal sealed partial class SettingsForm
     private const double LabelWidth = 280;
     private const double Indent = 16;
 
+    private static readonly Geometry ChevronOpen = Geometry.Parse("M4 6L8 10L12 6");
+    private static readonly Geometry ChevronClosed = Geometry.Parse("M6 4L10 8L6 12");
+
     private readonly SettingsProfile _profile;
     private readonly Func<string, JsonNode?> _get;
     private readonly Action<string, JsonNode?> _set;
     private readonly Func<string, bool> _ignored;
-    private readonly FrameworkElement _resources;
+    private readonly Control _resources;
     private readonly List<FieldRow> _rows = [];
     private readonly List<GroupRow> _groups = [];
     private readonly ColorPicker _picker;
     private string _query = "";
 
     public SettingsForm(SettingsProfile profile, Func<string, JsonNode?> get, Action<string, JsonNode?> set, Func<string, bool> ignored,
-        FrameworkElement resources)
+        Control resources)
     {
         _profile = profile;
         _get = get;
@@ -56,12 +61,17 @@ internal sealed partial class SettingsForm
 
     public IReadOnlyList<GroupRow> Groups => _groups;
 
+    public ColorPicker Picker => _picker;
+
     // Lays out the fields of shape: the file's own structure, so a value the file lacks gets no row.
     public void Build(JsonObject shape)
     {
         Panel.Children.Clear();
         _rows.Clear();
         _groups.Clear();
+
+        // The picker's popup hangs from the form, so it's in the tree whichever swatch opens it.
+        Panel.Children.Add(_picker.Popup);
         AddFields(Panel, shape, "", 0);
         Refresh();
         Filter(_query);
@@ -87,7 +97,7 @@ internal sealed partial class SettingsForm
         foreach (var row in _rows)
         {
             row.Visible = !searching || row.SearchText.Contains(_query);
-            row.Element.Visibility = row.Visible ? Visibility.Visible : Visibility.Collapsed;
+            row.Element.IsVisible = row.Visible;
         }
 
         // Innermost groups first, so an outer group sees whether its inner ones still show.
@@ -95,12 +105,12 @@ internal sealed partial class SettingsForm
         {
             var group = _groups[i];
             bool visible = !searching || group.Rows.Any(row => row.Visible);
-            group.Element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            group.Element.IsVisible = visible;
             group.SetOpen(searching ? visible : Expanded.Contains(group.Path));
         }
     }
 
-    private Brush Brush(string key) => _resources.ThemeBrush(key);
+    private IBrush Brush(string key) => _resources.ThemeBrush(key);
 
     private void AddFields(Panel parent, JsonObject shape, string prefix, int depth)
     {
@@ -130,20 +140,22 @@ internal sealed partial class SettingsForm
 
     private void AddGroup(Panel parent, JsonObject shape, string path, int depth)
     {
-        var chevron = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10, Width = 16, VerticalAlignment = VerticalAlignment.Center };
+        var chevron = new global::Avalonia.Controls.Shapes.Path { Width = 16, Height = 16, Stroke = Brush("TextBrush"), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
+            StrokeLineCap = PenLineCap.Round, VerticalAlignment = VerticalAlignment.Center, Stretch = Stretch.None };
         var label = NameLabel(path);
-        label.FontWeight = FontWeights.SemiBold;
+        label.FontWeight = FontWeight.SemiBold;
         var title = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
+        DockPanel.SetDock(chevron, Dock.Left);
         title.Children.Add(chevron);
         title.Children.Add(label);
-        var toggle = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0), Visibility = Visibility.Collapsed,
-            ToolTip = "Turns every on/off field in this group on or off." };
+        var toggle = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0), IsVisible = false };
+        ToolTip.SetTip(toggle, "Turns every on/off field in this group on or off.");
         var trailing = TrailingPanel();
 
         // The fields' columns, so the checkbox stands over theirs.
         var header = Columns(depth);
         header.Background = Brushes.Transparent;
-        header.Cursor = Cursors.Hand;
+        header.Cursor = new Cursor(StandardCursorType.Hand);
         header.Margin = new Thickness(0, 4, 0, 4);
         Grid.SetColumn(toggle, 1);
         header.Children.Add(title);
@@ -157,13 +169,18 @@ internal sealed partial class SettingsForm
 
         var group = new GroupRow(path, box, label, trailing, toggle, open =>
         {
-            chevron.Text = open ? "" : "";
-            children.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Data = open ? ChevronOpen : ChevronClosed;
+            children.IsVisible = open;
         });
         _groups.Add(group);
-        header.MouseLeftButtonUp += (_, _) =>
+        header.PointerReleased += (_, e) =>
         {
-            bool open = children.Visibility != Visibility.Visible;
+            if (e.InitialPressMouseButton != MouseButton.Left)
+            {
+                return;
+            }
+
+            bool open = !children.IsVisible;
             if (open)
             {
                 Expanded.Add(path);
@@ -205,15 +222,19 @@ internal sealed partial class SettingsForm
     private TextBlock NameLabel(string path)
     {
         var label = new TextBlock { Text = SettingsPath.Label(SettingsPath.Key(path)), VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = path };
+            TextTrimming = TextTrimming.CharacterEllipsis };
         if (Tip(path) is { } tip)
         {
             var text = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
-            text.Inlines.Add(tip);
+            text.Inlines!.Add(new Run(tip));
             text.Inlines.Add(new LineBreak());
             text.Inlines.Add(new Run(path) { Foreground = Brush("SecondaryTextBrush") });
-            label.ToolTip = text;
-            ToolTipService.SetShowDuration(label, int.MaxValue);
+            ToolTip.SetTip(label, text);
+            ToolTip.SetShowDelay(label, 400);
+        }
+        else
+        {
+            ToolTip.SetTip(label, path);
         }
 
         return label;
@@ -222,9 +243,9 @@ internal sealed partial class SettingsForm
     private static Grid Columns(int depth)
     {
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LabelWidth - depth * Indent) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition(LabelWidth - depth * Indent, GridUnitType.Pixel));
+        grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
         return grid;
     }
 
@@ -254,7 +275,7 @@ internal sealed partial class SettingsForm
         foreach (var group in _groups)
         {
             var on = group.Rows.Where(row => row.IsToggle).Select(row => IsOn(row.Path)).Distinct().ToList();
-            group.Toggle.Visibility = on.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            group.Toggle.IsVisible = on.Count > 0;
             group.Toggle.IsChecked = on.Count == 1 ? on[0] : null;
         }
     }
@@ -275,11 +296,24 @@ internal sealed partial class SettingsForm
     private void Commit(FieldRow row, TextBox box, JsonNode? value, bool allowNull = false)
     {
         bool valid = value is not null || allowNull;
-        box.BorderBrush = Brush(valid ? "FieldBorderBrush" : "ErrorBrush");
-        box.ToolTip = valid ? null : "Not a valid value: it isn't saved.";
+        Mark(box, valid);
+        ToolTip.SetTip(box, valid ? null : "Not a valid value: it isn't saved.");
         if (valid)
         {
             Commit(row, value);
+        }
+    }
+
+    // A valid box has its own border back, which the focus and hover styles colour; an invalid one is marked.
+    private void Mark(TextBox box, bool valid)
+    {
+        if (valid)
+        {
+            box.ClearValue(TemplatedControl.BorderBrushProperty);
+        }
+        else
+        {
+            box.BorderBrush = Brush("ErrorBrush");
         }
     }
 }

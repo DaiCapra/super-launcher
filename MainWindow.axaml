@@ -1,0 +1,332 @@
+<Window x:Class="Super.Launcher.MainWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Super.Launcher"
+        xmlns:core="clr-namespace:Super.Launcher;assembly=Super.Launcher.Core"
+        Title="Launcher"
+        Width="920" Height="640"
+        MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="32"
+        UseLayoutRounding="True"
+        Icon="/app.ico">
+    <Window.Resources>
+        <SolidColorBrush x:Key="CaptionHoverBrush" Color="#FF3F4249" />
+        <SolidColorBrush x:Key="CaptionPressedBrush" Color="#FF4E525A" />
+        <SolidColorBrush x:Key="CloseHoverBrush" Color="#FFE81123" />
+        <SolidColorBrush x:Key="ClosePressedBrush" Color="#FFF1707A" />
+    </Window.Resources>
+
+    <Window.Styles>
+        <!-- Caption buttons are flat and have a template of their own, apart from the App.axaml Button. -->
+        <Style Selector="Button.CaptionButton">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="CaptionBd" Background="{TemplateBinding Background}">
+                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="ContentTemplate">
+                <DataTemplate x:DataType="Geometry">
+                    <Path Width="10" Height="10" Data="{Binding}" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1" />
+                </DataTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.CaptionButton:pointerover /template/ Border#CaptionBd">
+            <Setter Property="Background" Value="{DynamicResource CaptionHoverBrush}" />
+        </Style>
+        <Style Selector="Button.CaptionButton:pressed /template/ Border#CaptionBd">
+            <Setter Property="Background" Value="{DynamicResource CaptionPressedBrush}" />
+        </Style>
+        <Style Selector="Button.CaptionButton.CloseButton:pointerover /template/ Border#CaptionBd">
+            <Setter Property="Background" Value="{DynamicResource CloseHoverBrush}" />
+        </Style>
+        <Style Selector="Button.CaptionButton.CloseButton:pressed /template/ Border#CaptionBd">
+            <Setter Property="Background" Value="{DynamicResource ClosePressedBrush}" />
+        </Style>
+
+        <!-- Tabs have an accent line under the open one. -->
+        <Style Selector="RadioButton.TabButton">
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid Background="Transparent">
+                        <ContentPresenter Name="Label" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
+                        <Border Name="TabBd" BorderBrush="Transparent" BorderThickness="0,0,0,2" IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="RadioButton.TabButton:pointerover, RadioButton.TabButton:checked">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+        </Style>
+        <Style Selector="RadioButton.TabButton:checked /template/ Border#TabBd">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+
+        <!-- The mute and record switches: an icon, no frame until hovered. -->
+        <Style Selector="ToggleButton.TitleToggle">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="ContentTemplate">
+                <DataTemplate x:DataType="Geometry">
+                    <Viewbox Width="16" Height="16">
+                        <Path Width="24" Height="24" Data="{Binding}" Stroke="{Binding $parent[ToggleButton].Foreground}"
+                              StrokeThickness="2" StrokeJoin="Round" StrokeLineCap="Round" />
+                    </Viewbox>
+                </DataTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ToggleButton.TitleToggle:focus /template/ Border#Bd">
+            <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.MuteToggle">
+            <Setter Property="Content" Value="{DynamicResource VolumeIcon}" />
+            <Setter Property="ToolTip.Tip" Value="Mute game sound" />
+        </Style>
+        <Style Selector="ToggleButton.MuteToggle:checked">
+            <Setter Property="Content" Value="{DynamicResource MuteIcon}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="ToolTip.Tip" Value="Unmute game sound" />
+        </Style>
+        <Style Selector="ToggleButton.RecordToggle">
+            <Setter Property="Content" Value="{DynamicResource RecordIcon}" />
+            <Setter Property="ToolTip.Tip" Value="Record the running game to a video" />
+        </Style>
+        <Style Selector="ToggleButton.RecordToggle:checked">
+            <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+            <Setter Property="ToolTip.Tip" Value="Stop recording and save the video" />
+        </Style>
+    </Window.Styles>
+
+    <Grid x:Name="Root" Background="{DynamicResource PanelBrush}" RowDefinitions="32,*,Auto">
+        <!-- Title bar: the empty part drags the window, and the caption buttons work, by WindowCaption. -->
+        <Grid x:Name="TitleBar" Grid.Row="0" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="255" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <DockPanel Margin="8,0,0,0" HorizontalAlignment="Left">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="PlayTab" Content="Play" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsChecked="True" IsCheckedChanged="OnTabChanged" />
+                    <RadioButton x:Name="GameTab" Content="Game" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged" />
+                    <RadioButton x:Name="SettingsTab" Content="Settings" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 IsVisible="False" ToolTip.Tip="The game's settings files, from launcher.json" />
+                    <RadioButton x:Name="RecordingsTab" Content="Recordings" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 IsVisible="False" ToolTip.Tip="The game's recordings, from launcher.json" />
+                    <RadioButton x:Name="RecorderTab" Content="Recorder" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 IsVisible="False" ToolTip.Tip="Where and how the Record button saves videos of the running game" />
+                    <RadioButton x:Name="OptionsTab" Content="Options" Classes="TabButton"
+                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged" />
+                </StackPanel>
+                <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
+                    <Path Width="24" Height="24" Data="{StaticResource RocketIcon}" StrokeThickness="2" Stroke="{DynamicResource AccentBrush}"
+                          StrokeJoin="Round" StrokeLineCap="Round" />
+                </Viewbox>
+                <TextBlock x:Name="TitleText" Text="Launcher" Margin="0,0,7,0" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Play/Stop switch: the filled side is where the game is, green Play while it builds or runs, Stop while not. -->
+                <Border Padding="1" Margin="4,0" VerticalAlignment="Center"
+                        Background="{DynamicResource TrackBrush}" BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="GamePlayButton" Classes="PlaySegment"
+                                Content="{StaticResource PlayIcon}"
+                                ToolTip.Tip="Play (§). A running game is stopped first." AutomationProperties.Name="Play"
+                                IsEnabled="{Binding #PlayButton.IsEnabled}" />
+                        <Button x:Name="GameStopButton" Classes="StopSegment"
+                                Content="{StaticResource StopIcon}"
+                                ToolTip.Tip="Stop (§)" AutomationProperties.Name="Stop" IsEnabled="False" />
+                    </StackPanel>
+                </Border>
+                <ToggleButton x:Name="GameMuteButton" Classes="TitleToggle MuteToggle" IsVisible="False"
+                              AutomationProperties.Name="Mute game sound" />
+                <!-- Record: red while the running game saves a video of itself. -->
+                <ToggleButton x:Name="GameRecordButton" Classes="TitleToggle RecordToggle" IsVisible="False" IsEnabled="False"
+                              ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Record the game" />
+            </StackPanel>
+            <Grid Grid.Column="2" ColumnDefinitions="Auto,*,Auto">
+                <ComboBox x:Name="StartBox" Width="116" Margin="6,0,0,0" VerticalAlignment="Center"
+                          FontSize="12" Padding="8,4,26,4" SelectedValueBinding="{ReflectionBinding Tag}" IsTextSearchEnabled="False"
+                          AutomationProperties.Name="Start mode" ToolTip.Tip="Choose how the game starts.">
+                    <ComboBoxItem x:Name="NormalStart" Content="Normal start" Tag="{x:Static core:StartKind.Normal}"
+                                  ToolTip.Tip="Through the main menu. Available when configured in launcher.json."
+                                  ToolTip.ShowOnDisabled="True" />
+                    <ComboBoxItem x:Name="QuickStart" Content="Quick start" Tag="{x:Static core:StartKind.QuickStart}"
+                                  ToolTip.Tip="Straight into a new world." />
+                    <ComboBoxItem x:Name="QuickloadStart" Content="Quickload" Tag="{x:Static core:StartKind.Quickload}"
+                                  ToolTip.Tip="The newest quicksave (F5). Without one the game starts a new world." />
+                </ComboBox>
+                <TextBlock x:Name="GameStatusText" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="12"
+                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SecondaryTextBrush}"
+                           Text="{Binding #StatusText.Text}" IsVisible="False" IsHitTestVisible="False" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="MinimizeButton" Classes="CaptionButton" Content="{StaticResource MinimizeIcon}"
+                            ToolTip.Tip="Minimize" AutomationProperties.Name="Minimize" />
+                    <Button x:Name="MaximizeButton" Classes="CaptionButton" Content="{StaticResource MaximizeIcon}"
+                            ToolTip.Tip="Maximize" AutomationProperties.Name="Maximize" />
+                    <Button x:Name="CloseWindowButton" Classes="CaptionButton CloseButton" Content="{StaticResource CloseIcon}"
+                            ToolTip.Tip="Close" AutomationProperties.Name="Close" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Every tab's view stays in the tree for good and is shown by IsVisible: a game's native window, held by a
+             NativeControlHost, would be destroyed if its view left the tree. -->
+        <Grid x:Name="PlayView" Grid.Row="1" ColumnDefinitions="280,*">
+            <!-- Options. -->
+            <local:LaunchForm x:Name="LaunchForm" Grid.Column="0" />
+
+            <!-- Log: the filter buttons and the lines. -->
+            <local:LogPanel x:Name="LogPanel" Grid.Column="1" />
+        </Grid>
+
+        <!-- Game: the running game's window, moved in when "Play in launcher" is on. -->
+        <Grid x:Name="GameView" Grid.Row="1" Grid.RowSpan="2" IsVisible="False">
+            <Grid Background="#FF0D0E10">
+                <StackPanel x:Name="GameLoading" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False">
+                    <local:StepSpinner />
+                    <TextBlock x:Name="GameLoadingTime" Margin="0,12,0,0" HorizontalAlignment="Center"
+                               Foreground="{DynamicResource SecondaryTextBrush}" />
+                </StackPanel>
+                <local:GameHost x:Name="GameHost" IsVisible="False" />
+            </Grid>
+        </Grid>
+
+        <!-- Settings: the game's settings files, as launcher.json lists them. -->
+        <local:SettingsView x:Name="SettingsView" Grid.Row="1" IsVisible="False" />
+
+        <!-- Recordings: the game's script lists and makes them. -->
+        <local:RecordingsView x:Name="RecordingsView" Grid.Row="1" IsVisible="False" />
+
+        <!-- Recorder: where and how the title bar's Record button saves videos of the running game. -->
+        <Border x:Name="RecorderView" Grid.Row="1" IsVisible="False" Background="{DynamicResource WindowBrush}"
+                BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,4,24,16">
+                <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="OUTPUT" Classes="SectionHeader" />
+                    <Grid Width="640" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto">
+                        <TextBlock Text="Folder" Classes="FieldLabel" Margin="0,0,10,8" />
+                        <TextBox x:Name="RecordFolderBox" Grid.Column="1" Margin="0,0,0,8"
+                                 ToolTip.Tip="Where videos are saved. A relative path starts at the game's repo. Empty uses launcher.json's gameRecordFolder." />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,8">
+                            <Button x:Name="BrowseRecordFolderButton" Content="Browse" Margin="0,0,8,0" ToolTip.Tip="Pick the folder" />
+                            <Button x:Name="OpenRecordFolderButton" Content="Open" ToolTip.Tip="Show the folder in the file manager" />
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="File name" Classes="FieldLabel" Margin="0,0,10,8" />
+                        <TextBox x:Name="RecordNameBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8"
+                                 ToolTip.Tip="The video's name, without .mp4. {date} and {time} are when the recording starts, {game} the game's name. A name already taken gets a number." />
+                        <TextBlock x:Name="RecordPreview" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" TextWrapping="Wrap"
+                                   FontFamily="{DynamicResource MonoFont}" FontWeight="{x:Static local:Theme.MonoWeight}" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" />
+                    </Grid>
+
+                    <TextBlock Text="VIDEO" Classes="SectionHeader" />
+                    <Grid HorizontalAlignment="Left" ColumnDefinitions="Auto,140" RowDefinitions="Auto,Auto">
+                        <TextBlock Text="Resolution" Classes="FieldLabel" Margin="0,0,10,8" VerticalAlignment="Center" />
+                        <ComboBox x:Name="RecordHeightBox" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch"
+                                  ToolTip.Tip="The video's height. The game's picture is scaled to it and keeps its shape; the game still draws at its window's size, so a height above the window's adds no detail." />
+                        <TextBlock Grid.Row="1" Text="Frames per second" Classes="FieldLabel" Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <ComboBox x:Name="RecordFpsBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
+                                  ToolTip.Tip="The video's frame rate. The game is held to it while recording, so play keeps its usual speed." />
+                    </Grid>
+                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,12,0,0"
+                               Text="The video carries the game's sound. Changing the size of the game's window ends it. A change here counts from the next recording." />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Options: machine setup that isn't part of a run. -->
+        <Border x:Name="OptionsView" Grid.Row="1" IsVisible="False" Background="{DynamicResource WindowBrush}"
+                BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,4,24,16">
+                <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="WINDOW" Classes="SectionHeader" />
+                    <CheckBox x:Name="CoverTaskbarBox" Content="Maximize over the taskbar"
+                              ToolTip.Tip="Maximized, the launcher fills the whole screen and stays above the taskbar. Off, it stops at the taskbar." />
+
+                    <TextBlock x:Name="DefenderHeader" Text="WINDOWS DEFENDER" Classes="SectionHeader" />
+                    <StackPanel x:Name="DefenderPanel">
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,10"
+                                   Text="Defender scans every file a build writes and every DLL it loads. Excluding these folders makes builds faster, but nothing in them is scanned. Windows asks for admin with a UAC prompt. Defender only shows its exclusions to admins, so the launcher can't say whether they're set now, only whether a change worked." />
+                        <ItemsControl x:Name="ExclusionFolderList" Margin="0,0,0,12">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Text="{Binding}" FontFamily="{DynamicResource MonoFont}" FontWeight="{x:Static local:Theme.MonoWeight}" FontSize="12" Margin="0,0,0,4" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="AddExclusionsButton" Content="Add exclusions" Margin="0,0,8,0"
+                                    ToolTip.Tip="Add-MpPreference -ExclusionPath for the folders above, as admin." />
+                            <Button x:Name="RemoveExclusionsButton" Content="Remove exclusions"
+                                    ToolTip.Tip="Remove-MpPreference -ExclusionPath for the folders above, as admin." />
+                        </StackPanel>
+                        <TextBlock x:Name="ExclusionResult" Margin="0,10,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Footer: status, progress while busy, then the actions. -->
+        <Border x:Name="Footer" Grid.Row="2" Background="{DynamicResource WindowBrush}" BorderBrush="{DynamicResource PanelBorderBrush}" BorderThickness="0,1,0,0"
+                Padding="20,12,20,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                    <TextBlock x:Name="StatusText" Text="Ready" TextTrimming="CharacterEllipsis" />
+                    <!-- Opacity 0, not IsVisible: the footer keeps its height while nothing is busy. -->
+                    <ProgressBar x:Name="Progress" Margin="0,8,0,0" IsIndeterminate="False" Opacity="0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="ClearLogButton" Classes="IconButton" Content="{StaticResource TrashIcon}" Margin="0,0,8,0"
+                            ToolTip.Tip="Clear the log" AutomationProperties.Name="Clear the log" />
+                    <Button x:Name="OpenLogsButton" Classes="IconButton" Content="{StaticResource LogIcon}" Margin="0,0,8,0"
+                            ToolTip.Tip="Open the logs folder (crash logs)" AutomationProperties.Name="Open the logs folder (crash logs)" />
+                    <Button x:Name="OpenDistButton" Classes="IconButton" Content="{StaticResource FolderIcon}" Margin="0,0,16,0"
+                            ToolTip.Tip="Open the dist folder (built exe and zips)" AutomationProperties.Name="Open the dist folder (built exe and zips)" />
+                    <Button x:Name="BuildExeButton" Margin="0,0,8,0"
+                            ToolTip.Tip="Publish a self-contained Release build to dist, smoke test it and zip it.">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="16" Height="16" Margin="0,0,8,0">
+                                <Path Width="24" Height="24" Data="{StaticResource PackageIcon}" StrokeThickness="2"
+                                      Stroke="{Binding $parent[Button].Foreground}"
+                                      StrokeJoin="Round" StrokeLineCap="Round" />
+                            </Viewbox>
+                            <TextBlock Text="Build exe" Foreground="{Binding $parent[Button].Foreground}" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="RunExeButton" Content="Run exe" Margin="0,0,8,0" MinWidth="80"
+                            ToolTip.Tip="Start the exe Build exe published, on its own as a player would." />
+                    <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" />
+                    <Button x:Name="PlayButton" Content="Play" Classes="AccentButton" MinWidth="110" IsDefault="True"
+                            ToolTip.Tip="Play (§). A running game is stopped first." />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

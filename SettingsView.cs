@@ -1,7 +1,8 @@
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -10,10 +11,15 @@ internal sealed class SettingsView : Border
 {
     private readonly List<(SettingsTabProfile Tab, RadioButton Button, ISettingsPage? Page)> _tabs = [];
     private readonly ContentControl _page = new();
-    private readonly TextBox _search = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter fields by name or path" };
+    private readonly TextBox _search = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center };
     private SettingsFiles? _files;
     private SettingsProfile? _profile;
     private bool _loading;
+
+    public SettingsView()
+    {
+        ToolTip.SetTip(_search, "Filter fields by name or path");
+    }
 
     // The open tab changed.
     public event Action? TabChanged;
@@ -22,9 +28,14 @@ internal sealed class SettingsView : Border
 
     public string ActiveTab => OpenTab.Tab?.Name ?? "";
 
+    // The open tab's page, once it has been made.
+    internal ISettingsPage? Page => Current;
+
+    internal TextBox Search => _search;
+
     public void Load(string root, SettingsProfile profile, string activeTab)
     {
-        _files = new SettingsFiles(root, Dispatcher);
+        _files = new SettingsFiles(root);
         _profile = profile;
         Background = this.ThemeBrush("WindowBrush");
         BorderBrush = this.ThemeBrush("PanelBorderBrush");
@@ -32,7 +43,9 @@ internal sealed class SettingsView : Border
 
         var strip = new DockPanel { Margin = new Thickness(16, 0, 16, 0) };
         var search = new StackPanel { Orientation = Orientation.Horizontal };
-        search.Children.Add(new TextBlock { Text = "Search", Style = this.ThemeStyle("FieldLabel") });
+        var label = new TextBlock { Text = "Search" };
+        label.ThemeClass("FieldLabel");
+        search.Children.Add(label);
         search.Children.Add(BuildSearch());
         DockPanel.SetDock(search, Dock.Right);
         strip.Children.Add(search);
@@ -41,9 +54,16 @@ internal sealed class SettingsView : Border
 
         foreach (var tab in profile.Tabs)
         {
-            var button = new RadioButton { Content = tab.Name, GroupName = "SettingsTab", Style = this.ThemeStyle("TabButton"), Height = 32,
-                ToolTip = tab.Overrides is null ? string.Join(", ", tab.AllFiles) : $"{tab.File}, overriding {tab.Overrides}" };
-            button.Checked += (_, _) => Open(button);
+            var button = new RadioButton { Content = tab.Name, GroupName = "SettingsTab", Height = 32 };
+            button.ThemeClass("TabButton");
+            ToolTip.SetTip(button, tab.Overrides is null ? string.Join(", ", tab.AllFiles) : $"{tab.File}, overriding {tab.Overrides}");
+            button.IsCheckedChanged += (_, _) =>
+            {
+                if (button.IsChecked == true)
+                {
+                    Open(button);
+                }
+            };
             buttons.Children.Add(button);
             _tabs.Add((tab, button, null));
         }
@@ -80,21 +100,24 @@ internal sealed class SettingsView : Border
             Background = Brushes.Transparent,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 2, 0),
-            ToolTip = "Clear search",
-            Visibility = Visibility.Collapsed,
+            IsVisible = false,
         };
+        ToolTip.SetTip(clear, "Clear search");
         AutomationProperties.SetName(clear, "Clear search");
         clear.Click += (_, _) =>
         {
             _search.Focus();
             _search.Clear();
         };
-        _search.TextChanged += (_, _) =>
+        _search.WhenTextChanges(() =>
         {
-            clear.Visibility = _search.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            Current?.Filter(_search.Text);
-        };
+            string text = _search.Text ?? "";
+            clear.IsVisible = text.Length != 0;
+            Current?.Filter(text);
+        });
         return new Grid
         {
             VerticalAlignment = VerticalAlignment.Center,
@@ -107,7 +130,14 @@ internal sealed class SettingsView : Border
     public void Shown() => Current?.Shown();
 
     // Writes pending edits, as when the view is left or the launcher closes.
-    public void Flush() => _files?.Flush();
+    public void Flush()
+    {
+        _files?.Flush();
+        foreach (var (_, _, page) in _tabs)
+        {
+            page?.Flush();
+        }
+    }
 
     private (SettingsTabProfile Tab, RadioButton Button, ISettingsPage? Page) OpenTab => _tabs.FirstOrDefault(tab => tab.Button.IsChecked == true);
 
@@ -124,10 +154,10 @@ internal sealed class SettingsView : Border
         }
 
         // Edits on the tab being left are on disk before another tab reads the same file.
-        _files!.Flush();
+        Flush();
         _page.Content = page.View;
-        page.Filter(_search.Text);
-        if (IsVisible)
+        page.Filter(_search.Text ?? "");
+        if (IsEffectivelyVisible)
         {
             page.Shown();
         }

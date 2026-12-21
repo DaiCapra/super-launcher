@@ -1,4 +1,4 @@
-using System.Windows.Threading;
+using Avalonia.Threading;
 using static Super.Launcher.Native;
 
 namespace Super.Launcher;
@@ -11,7 +11,11 @@ internal static class StandardInputCommands
     {
         // The children (git, the build, the game) mustn't inherit the pipe: while this reads it, anything else touching
         // the same pipe waits, so git hung on its first look at its standard input.
-        SetHandleInformation(GetStdHandle(StdInputHandle), HandleFlagInherit, 0);
+        if (OperatingSystem.IsWindows())
+        {
+            SetHandleInformation(GetStdHandle(StdInputHandle), HandleFlagInherit, 0);
+        }
+
         var thread = new Thread(() =>
         {
             while (Console.In.ReadLine() is { } line)

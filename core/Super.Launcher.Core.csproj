@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Super.Launcher</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Super.Launcher" />
+    <InternalsVisibleTo Include="Super.Launcher.Core.Tests" />
+  </ItemGroup>
+
+</Project>

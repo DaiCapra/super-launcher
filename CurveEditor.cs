@@ -1,8 +1,11 @@
 using System.Diagnostics;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Super.Launcher;
 
@@ -15,29 +18,29 @@ internal sealed class CurveEditor
     private const double HoldBefore = 0.35;
     private const double HoldAfter = 0.65;
 
-    private readonly FrameworkElement _resources;
+    private readonly Control _resources;
     private readonly Action<CurveShape, bool> _apply;
     private readonly StackPanel _view = new() { Margin = new Thickness(16, 8, 0, 16) };
-    private readonly TextBlock _title = new() { FontSize = 16, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _title = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _where = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBlock _value = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-    private readonly Button _revert = new() { Content = "Revert", ToolTip = "Puts back the curve as this tab first read it.", VerticalAlignment = VerticalAlignment.Top };
-    private readonly CheckBox _return = new() { Content = "There and back", VerticalAlignment = VerticalAlignment.Center,
-        ToolTip = "Plays the preset up to its end by halfway, then mirrored back down to where it started." };
+    private readonly Button _revert = new() { Content = "Revert", VerticalAlignment = VerticalAlignment.Top };
+    private readonly CheckBox _return = new() { Content = "There and back", VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _wobble = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 0, 0) };
     private readonly Slider _swings;
     private readonly Slider _decay;
     private readonly CurveGraph _graph;
     private readonly Dictionary<string, (Border Tile, CurveGraph Graph)> _tiles = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly Brush _secondary;
-    private readonly Brush _selected;
+    private readonly DispatcherTimer _frames;
+    private readonly IBrush _secondary;
+    private readonly IBrush _selected;
     private CurveShape? _shape;
     private bool _showing;
-    private bool _playing;
+    private bool _seen;
 
     // apply is told the shape picked, and whether to write it only once it rests (a slider being dragged).
-    public CurveEditor(FrameworkElement resources, Action<CurveShape, bool> apply, Action revert)
+    public CurveEditor(Control resources, Action<CurveShape, bool> apply, Action revert)
     {
         _resources = resources;
         _apply = apply;
@@ -46,6 +49,8 @@ internal sealed class CurveEditor
         _graph = new CurveGraph(resources, small: false) { Height = 260, Margin = new Thickness(0, 10, 0, 10) };
         _where.Foreground = _secondary;
         _value.Foreground = _secondary;
+        ToolTip.SetTip(_revert, "Puts back the curve as this tab first read it.");
+        ToolTip.SetTip(_return, "Plays the preset up to its end by halfway, then mirrored back down to where it started.");
 
         var titles = new StackPanel { Margin = new Thickness(0, 0, 12, 0), Children = { _title, _where, _value } };
         DockPanel.SetDock(_revert, Dock.Right);
@@ -56,7 +61,9 @@ internal sealed class CurveEditor
         _decay = AddSlider("Decay", 0, 10, CurveShape.DefaultDecay, new Thickness(12, 0, 10, 0));
         _view.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { _return, _wobble } });
 
-        _view.Children.Add(new TextBlock { Text = "PRESETS", Style = resources.ThemeStyle("SectionHeader") });
+        var presets = new TextBlock { Text = "PRESETS" };
+        presets.ThemeClass("SectionHeader");
+        _view.Children.Add(presets);
         var tiles = new WrapPanel();
         foreach (string preset in CurveEasing.Presets)
         {
@@ -66,13 +73,16 @@ internal sealed class CurveEditor
         _view.Children.Add(tiles);
 
         _revert.Click += (_, _) => revert();
-        _return.Checked += (_, _) => ReturnChanged();
-        _return.Unchecked += (_, _) => ReturnChanged();
+        _return.IsCheckedChanged += (_, _) => ReturnChanged();
         _swings.ValueChanged += (_, _) => WobbleChanged();
         _decay.ValueChanged += (_, _) => WobbleChanged();
+        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => OnFrame());
+        _frames.Stop();
     }
 
-    public FrameworkElement View => _view;
+    public Control View => _view;
+
+    public CurveGraph Graph => _graph;
 
     // The curve at entry in file, and how it was first read, drawn behind when it has changed since.
     public void Show(string file, CurveEntry entry, string first)
@@ -103,7 +113,7 @@ internal sealed class CurveEditor
         }
 
         _showing = false;
-        _wobble.Visibility = shape.IsWobble ? Visibility.Visible : Visibility.Collapsed;
+        _wobble.IsVisible = shape.IsWobble;
         ShowOptions();
         foreach (var (preset, (tile, _)) in _tiles)
         {
@@ -117,29 +127,32 @@ internal sealed class CurveEditor
         _where.Foreground = _resources.ThemeBrush("ErrorBrush");
     }
 
+    public bool Playing => _frames.IsEnabled;
+
     // The dot runs along the curve, waits, and starts again, while the tab shows.
     public void Play(bool play)
     {
-        if (play == _playing)
+        _seen = false;
+        if (play == _frames.IsEnabled)
         {
             return;
         }
 
-        _playing = play;
         if (play)
         {
-            CompositionTarget.Rendering += OnFrame;
+            _frames.Start();
         }
         else
         {
-            CompositionTarget.Rendering -= OnFrame;
+            _frames.Stop();
         }
     }
 
     // A labelled slider in the wobble options, with its number beside it.
     private Slider AddSlider(string label, double minimum, double maximum, double value, Thickness? labelMargin)
     {
-        var name = new TextBlock { Text = label, Style = _resources.ThemeStyle("FieldLabel") };
+        var name = new TextBlock { Text = label };
+        name.ThemeClass("FieldLabel");
         if (labelMargin is { } margin)
         {
             name.Margin = margin;
@@ -168,11 +181,17 @@ internal sealed class CurveEditor
         };
         var tile = new Border { Child = new StackPanel { Children = { graph, name } }, Width = 108, Margin = new Thickness(0, 0, 8, 8),
             Padding = new Thickness(6), CornerRadius = new CornerRadius(4), Background = _resources.ThemeBrush("FieldBrush"),
-            BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = toolTip };
-        tile.MouseEnter += (_, _) => _graph.Preview = _shape is null ? null : Picked(preset);
-        tile.MouseLeave += (_, _) => _graph.Preview = null;
-        tile.MouseLeftButtonUp += (_, _) =>
+            BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(tile, toolTip);
+        tile.PointerEntered += (_, _) => _graph.Preview = _shape is null ? null : Picked(preset);
+        tile.PointerExited += (_, _) => _graph.Preview = null;
+        tile.PointerReleased += (_, e) =>
         {
+            if (e.InitialPressMouseButton != MouseButton.Left)
+            {
+                return;
+            }
+
             _graph.Preview = null;
             _apply(Picked(preset), false);
         };
@@ -211,8 +230,21 @@ internal sealed class CurveEditor
         }
     }
 
-    private void OnFrame(object? sender, EventArgs e)
+    private void OnFrame()
     {
+        // Avalonia raises nothing when a parent is hidden, so the frames look for it. One can come before the page's first
+        // layout, when it isn't on screen yet.
+        if (!_view.IsEffectivelyVisible || !_view.IsAttachedToVisualTree())
+        {
+            if (_seen)
+            {
+                Play(false);
+            }
+
+            return;
+        }
+
+        _seen = true;
         double phase = _clock.Elapsed.TotalSeconds % (HoldBefore + PlaySeconds + HoldAfter);
         _graph.Dot = Math.Clamp((phase - HoldBefore) / PlaySeconds, 0, 1);
     }

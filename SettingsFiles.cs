@@ -1,5 +1,4 @@
-using System.IO;
-using System.Windows.Threading;
+using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -11,15 +10,18 @@ internal sealed class SettingsFiles
     private readonly Dictionary<string, SettingsDocument> _open = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _save;
 
-    public SettingsFiles(string root, Dispatcher dispatcher)
+    public SettingsFiles(string root, TimeSpan? idle = null)
     {
         _root = root;
-        _save = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) => Flush(), dispatcher);
+        _save = new DispatcherTimer(idle ?? TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) => Flush());
         _save.Stop();
     }
 
     // A file couldn't be written, with the message.
     public event Action<string>? Failed;
+
+    // An edit is waiting for the idle moment before it's written.
+    public bool Pending => _save.IsEnabled;
 
     public string FullPath(string file) => Path.GetFullPath(Path.Combine(_root, file));
 

@@ -1,9 +1,9 @@
-using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -24,14 +24,16 @@ internal abstract class SettingsPage : ISettingsPage
             _view.Children.Add(text);
         }
 
-        _view.Children.Add(new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0), Focusable = false, IsTabStop = false });
+        _view.Children.Add(new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0), Focusable = false });
     }
 
     protected SettingsPageContext Context { get; }
 
     protected SettingsForm? Form { get; private set; }
 
-    public FrameworkElement View => _view;
+    public Control View => _view;
+
+    internal SettingsForm? CurrentForm => Form;
 
     public abstract void Shown();
 
@@ -41,9 +43,9 @@ internal abstract class SettingsPage : ISettingsPage
         Form?.Filter(query);
     }
 
-    protected Brush Brush(string key) => Context.Resources.ThemeBrush(key);
+    protected IBrush Brush(string key) => Context.Resources.ThemeBrush(key);
 
-    protected void AddToolbar(FrameworkElement toolbar)
+    protected void AddToolbar(Control toolbar)
     {
         DockPanel.SetDock(toolbar, Dock.Top);
         _view.Children.Insert(0, toolbar);
@@ -58,7 +60,7 @@ internal abstract class SettingsPage : ISettingsPage
         _body.Content = form.Panel;
     }
 
-    protected void ShowMessage(string message, FrameworkElement? action = null)
+    protected void ShowMessage(string message, Control? action = null)
     {
         Form = null;
         var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -73,7 +75,7 @@ internal abstract class SettingsPage : ISettingsPage
 
     // The file, or null after showing why it can't be opened: missing (with action under the message, when given) or
     // unreadable.
-    protected SettingsDocument? Open(string file, string missing, FrameworkElement? action = null)
+    protected SettingsDocument? Open(string file, string missing, Control? action = null)
     {
         try
         {

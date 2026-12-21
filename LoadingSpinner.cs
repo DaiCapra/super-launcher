@@ -1,25 +1,32 @@
 using System.Diagnostics;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Threading;
 
 namespace Super.Launcher;
 
 // The Game tab's spinner, with the whole seconds it has been showing beneath it.
+// The clock counts from Show(true) on; its timer ticks only while the spinner is on screen.
 internal sealed class LoadingSpinner
 {
-    private readonly UIElement _spinner;
+    private readonly Control _spinner;
     private readonly TextBlock _time;
     private readonly Stopwatch _shownFor = new();
     private readonly DispatcherTimer _timer;
+    private readonly VisibleWatch _watch;
 
-    public LoadingSpinner(UIElement spinner, TextBlock time)
+    public LoadingSpinner(Control spinner, TextBlock time)
     {
         _spinner = spinner;
         _time = time;
-        _timer = new DispatcherTimer(DispatcherPriority.Background, spinner.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => ShowTime();
+        // A hidden tab holds the spinner too: nothing to redraw then.
+        _watch = new VisibleWatch(spinner, _ => Sync());
     }
+
+    // Whether the clock's timer is ticking, for tests.
+    internal bool Ticking => _timer.IsEnabled;
 
     public void Show(bool loading)
     {
@@ -27,14 +34,27 @@ internal sealed class LoadingSpinner
         {
             _shownFor.Restart();
             ShowTime();
-            _timer.Start();
         }
         else if (!loading && _shownFor.IsRunning)
         {
-            _timer.Stop();
             _shownFor.Reset();
         }
-        _spinner.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+
+        _spinner.IsVisible = loading;
+        Sync();
+    }
+
+    private void Sync()
+    {
+        if (_shownFor.IsRunning && _watch.IsVisible)
+        {
+            ShowTime();
+            _timer.Start();
+        }
+        else
+        {
+            _timer.Stop();
+        }
     }
 
     private void ShowTime() => _time.Text = $"{(int)_shownFor.Elapsed.TotalSeconds} s";

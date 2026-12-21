@@ -2,17 +2,25 @@ using System.Runtime.InteropServices;
 
 namespace Super.Launcher;
 
-// The Windows calls the launcher makes, in one place.
+// The Windows calls the launcher makes, in one place. Every caller checks OperatingSystem.IsWindows() first: on Linux
+// and macOS none of these exist, and nothing here is reached.
 internal static class Native
 {
     public const int GwlStyle = -16;
     public const uint GwChild = 5;
+    public const uint GaRoot = 2;
     public const uint SwpNoZOrder = 0x0004;
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpAsyncWindowPos = 0x4000;
-    public const uint MonitorDefaultToNearest = 2;
+    public const uint WmSize = 0x0005;
     public const int StdInputHandle = -10;
     public const uint HandleFlagInherit = 1;
+    public const long WsChild = 0x40000000;
+    public const long WsVisible = 0x10000000;
+    public const long WsClipChildren = 0x02000000;
+
+    // The window procedure of the game's container, kept in a static field by its owner so it isn't collected.
+    public delegate IntPtr WindowProcedure(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct ScreenRect
@@ -25,15 +33,6 @@ internal static class Native
         public readonly int Width => Right - Left;
 
         public readonly int Height => Bottom - Top;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MonitorInfo
-    {
-        public int Size;
-        public ScreenRect Monitor;
-        public ScreenRect Work;
-        public uint Flags;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -53,14 +52,6 @@ internal static class Native
         public IntPtr SmallIcon;
     }
 
-    // The monitor the window is on, or null when Windows can't say.
-    public static MonitorInfo? MonitorOf(IntPtr window)
-    {
-        var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? info : null;
-    }
-
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern ushort RegisterClassEx(ref WindowClass info);
 
@@ -72,6 +63,9 @@ internal static class Native
     public static extern bool DestroyWindow(IntPtr window);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetWindow(IntPtr window, uint command);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
@@ -79,6 +73,9 @@ internal static class Native
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetFocus(IntPtr window);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetFocus();
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
@@ -101,17 +98,8 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetModuleHandle(string? name);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
-    public static extern IntPtr GetProcAddress(IntPtr module, string name);
 
     [DllImport("kernel32.dll")]
     public static extern IntPtr GetStdHandle(int handle);
@@ -121,25 +109,4 @@ internal static class Native
 
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateSolidBrush(uint color);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessBasicInformation
-    {
-        public IntPtr ExitStatus;
-        public IntPtr PebBaseAddress;
-        public IntPtr AffinityMask;
-        public IntPtr BasePriority;
-        public IntPtr UniqueProcessId;
-        public IntPtr InheritedFromUniqueProcessId;
-    }
-
-    [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationProcess(IntPtr process, int informationClass,
-        out ProcessBasicInformation information, int length, out int returned);
-
-    // The id of the process that started process, or null when it can't be read.
-    public static int? ParentId(IntPtr process) =>
-        NtQueryInformationProcess(process, 0, out var information, Marshal.SizeOf<ProcessBasicInformation>(), out _) == 0
-            ? (int)information.InheritedFromUniqueProcessId
-            : null;
 }
