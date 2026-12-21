@@ -121,4 +121,25 @@ internal static class Native
 
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateSolidBrush(uint color);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessBasicInformation
+    {
+        public IntPtr ExitStatus;
+        public IntPtr PebBaseAddress;
+        public IntPtr AffinityMask;
+        public IntPtr BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int informationClass,
+        out ProcessBasicInformation information, int length, out int returned);
+
+    // The id of the process that started process, or null when it can't be read.
+    public static int? ParentId(IntPtr process) =>
+        NtQueryInformationProcess(process, 0, out var information, Marshal.SizeOf<ProcessBasicInformation>(), out _) == 0
+            ? (int)information.InheritedFromUniqueProcessId
+            : null;
 }

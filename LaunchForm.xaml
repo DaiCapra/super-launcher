@@ -23,8 +23,9 @@
                 <TextBlock Text="GAME" Style="{StaticResource SectionHeader}" />
                 <CheckBox x:Name="EmbedBox" Content="Play in launcher"
                           ToolTip="Show the game's window in the Game tab instead of its own window." />
-                <CheckBox x:Name="GpuCrashDumpsBox" Content="GPU crash dumps" Margin="0,0,0,8"
+                <CheckBox x:Name="GpuCrashDumpsBox" Content="GPU crash dumps"
                           ToolTip="Run with the Vulkan SDK's Crash Diagnostic Layer. A lost GPU device writes a dump to logs/gpu. A bit slower." />
+                <StackPanel x:Name="SwitchPanel" Margin="0,0,0,8" />
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -35,16 +36,19 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ConfigurationLabel" Text="Setup" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
                     <ComboBox x:Name="ConfigurationBox" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="OnConfigurationChanged"
                               ToolTip="A configuration from launcher.json: fills the fields it sets and adds its arguments." />
                     <TextBlock Grid.Row="1" Text="Seed" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
                     <TextBox x:Name="SeedBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" ToolTip="--seed. Empty picks one at random." />
-                    <TextBlock Grid.Row="2" Text="Graphics" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                    <ComboBox x:Name="GraphicsBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,8" ToolTip="--graphics" />
-                    <TextBlock Grid.Row="3" Text="Debug" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
-                    <TextBox x:Name="DebugBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,8" ToolTip="--debug channels, comma separated" />
+                    <TextBlock x:Name="RendererLabel" Grid.Row="2" Text="Renderer" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
+                    <ComboBox x:Name="RendererBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="OnRendererChanged" />
+                    <TextBlock Grid.Row="3" Text="Graphics" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
+                    <ComboBox x:Name="GraphicsBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,8" ToolTip="--graphics" />
+                    <TextBlock Grid.Row="4" Text="Debug" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
+                    <TextBox x:Name="DebugBox" Grid.Row="4" Grid.Column="1" Margin="0,0,0,8" ToolTip="--debug channels, comma separated" />
                 </Grid>
                 <TextBlock Text="Extra arguments" Style="{StaticResource FieldLabel}" Margin="0,2,0,6" />
                 <TextBox x:Name="ExtraArgsBox" ToolTip="Passed to the game as typed. Quotes keep spaces together." />

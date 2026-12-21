@@ -149,6 +149,11 @@ public sealed class LaunchPlan
             environment["SUPER_LAUNCHER_MUTE_FILE"] = paths.GameMuteFile;
         }
 
+        if (paths.GameRecordFolder is not null)
+        {
+            environment["SUPER_LAUNCHER_RECORD_FILE"] = paths.GameRecordFile;
+        }
+
         if (settings.TieredJit)
         {
             // Starts the game about half a second sooner. Super turns it off so a seed always draws the same picture.

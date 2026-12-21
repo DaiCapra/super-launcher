@@ -9,9 +9,16 @@
     <Geometry x:Key="LogIcon">M14 3v4a1 1 0 0 0 1 1h4 M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z M9 9h1 M9 13h6 M9 17h6</Geometry>
     <Geometry x:Key="PackageIcon">M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5 M12 12l8 -4.5 M12 12l0 9 M12 12l-8 -4.5</Geometry>
     <Geometry x:Key="PlayIcon">M7 4v16l13 -8z</Geometry>
+    <Geometry x:Key="CheckIcon">M5 12l5 5l10 -10</Geometry>
+    <Geometry x:Key="CrossIcon">M18 6l-12 12 M6 6l12 12</Geometry>
+    <Geometry x:Key="CircleIcon">M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0</Geometry>
+    <Geometry x:Key="SpinnerIcon">M12 3a9 9 0 1 0 9 9</Geometry>
+    <Geometry x:Key="DotsIcon">M6 12h.01 M12 12h.01 M18 12h.01</Geometry>
+    <Geometry x:Key="PauseIcon">M6 5h4v14h-4z M14 5h4v14h-4z</Geometry>
     <Geometry x:Key="StopIcon">M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z</Geometry>
     <Geometry x:Key="RocketIcon">M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3 -5a9 9 0 0 0 6 -8a3 3 0 0 0 -3 -3a9 9 0 0 0 -8 6a6 6 0 0 0 -5 3 M7 14a6 6 0 0 0 -3 6a6 6 0 0 0 6 -3 M14 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0</Geometry>
     <Geometry x:Key="TrashIcon">M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3</Geometry>
     <sys:String x:Key="VolumeIcon">&#xE767;</sys:String>
     <sys:String x:Key="MuteIcon">&#xE74F;</sys:String>
+    <sys:String x:Key="RecordIcon">&#xE7C8;</sys:String>
 </ResourceDictionary>

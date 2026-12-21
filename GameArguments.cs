@@ -30,6 +30,19 @@ public static class GameArguments
             arguments.AddRange(configuration.Arguments);
         }
 
+        if (game?.Renderer(settings.Renderer) is { } renderer)
+        {
+            arguments.AddRange(renderer.Arguments);
+        }
+
+        foreach (var item in game?.Switches ?? [])
+        {
+            if (settings.Switches.Contains(item.Name))
+            {
+                arguments.AddRange(item.Arguments);
+            }
+        }
+
         arguments.AddRange(Split(settings.ExtraArgs));
         return arguments;
     }

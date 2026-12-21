@@ -31,13 +31,23 @@ public partial class MainWindow : Window
     private bool _busy;
     private bool _stopRequested;
 
+    // Whether Stop would stop something now: a step or a game. The footer's Build button is Stop while one runs.
+    private bool _canStop;
+
+    // The video the running game records, while the Record button is on, and the timer that sees the game end it.
+    private string? _recordingVideo;
+
+    // While the Recorder tab's fields are being filled in, which mustn't count as an edit.
+    private bool _showingRecorder;
+    private readonly DispatcherTimer _recordWatch;
+
     // Set by --background, for tests that drive the launcher while someone uses the desktop: the window opens off
     // screen without taking focus or a taskbar button, the game it holds never gets the keyboard, settings aren't
     // saved, games it didn't start are left alone, and the log also goes to standard output.
     private readonly bool _background;
 
-    // A game that built: its plan, how long the build took, and the paths (slot) it runs from.
-    private sealed record PreparedGame(LaunchPlan Plan, double BuildSeconds, RepoPaths Paths);
+    // A game that built: its plan, how long the build took, the paths (slot) it built in and the command that starts it.
+    private sealed record PreparedGame(LaunchPlan Plan, double BuildSeconds, RepoPaths Paths, Command Game);
 
     public MainWindow(RepoPaths paths, bool background = false)
     {
@@ -97,12 +107,29 @@ public partial class MainWindow : Window
             SettingsView.TabChanged += SaveSettings;
             SettingsView.Files!.Failed += message => _log.Add(message, LogKind.Warning);
         }
+        if (paths.Profile.Recordings is { } recordingsProfile)
+        {
+            RecordingsTab.Visibility = Visibility.Visible;
+            RecordingsView.Load(paths, recordingsProfile);
+            Closed += (_, _) => RecordingsView.Close();
+        }
         ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(paths);
         StartBox.Visibility = Shown(paths.Profile.Starts is not null);
         GameMuteButton.Visibility = Shown(paths.Profile.GameSoundToggle && !background);
         GameMuteButton.IsChecked = File.Exists(paths.GameMuteFile);
+        GameRecordButton.Visibility = Shown(paths.GameRecordFolder is not null && !background);
+        RecorderTab.Visibility = GameRecordButton.Visibility;
+        _recordWatch = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => WatchRecording(), Dispatcher);
+        // A launcher that was killed while recording left its marker, which the next game would record to.
+        EndRecording();
+        File.Delete(paths.GameRecordFile + ".open");
 
         _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
+        // Opens maximized; restoring gives the XAML's size, centred. A background window stays off screen.
+        if (!background)
+        {
+            WindowState = WindowState.Maximized;
+        }
         KeyMenuBlock.Install(this);
         // Windows doesn't say when a window shows inside a hidden one, so the game's window is looked for this often.
         _gameView = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Normal, (_, _) => ShowGameView(), Dispatcher);
@@ -115,6 +142,8 @@ public partial class MainWindow : Window
         ["tab game"] = () => GameTab.IsChecked = true,
         ["tab options"] = () => OptionsTab.IsChecked = true,
         ["tab settings"] = () => SettingsTab.IsChecked = true,
+        ["tab recordings"] = () => RecordingsTab.IsChecked = true,
+        ["tab recorder"] = () => RecorderTab.IsChecked = true,
     };
 
     // A command from another process (see RemoteControl). Play is done when the game's window shows, Build when the
@@ -176,7 +205,7 @@ public partial class MainWindow : Window
     private void OnTabChanged(object sender, RoutedEventArgs e)
     {
         // Checked fires while InitializeComponent is still building the window, before the views exist.
-        if (PlayView is null || OptionsView is null || GameView is null || SettingsView is null)
+        if (PlayView is null || OptionsView is null || GameView is null || SettingsView is null || RecordingsView is null || RecorderView is null)
         {
             return;
         }
@@ -191,11 +220,17 @@ public partial class MainWindow : Window
         PlayView.Visibility = Shown(PlayTab.IsChecked == true);
         GameView.Visibility = Shown(game);
         OptionsView.Visibility = Shown(OptionsTab.IsChecked == true);
+        RecorderView.Visibility = Shown(RecorderTab.IsChecked == true);
         SettingsView.Visibility = Shown(settings);
         if (settings)
         {
             SettingsView.UpdateLayout();
             SettingsView.Shown();
+        }
+        RecordingsView.Visibility = Shown(RecordingsTab.IsChecked == true);
+        if (RecordingsTab.IsChecked == true)
+        {
+            RecordingsView.Shown();
         }
         Footer.Visibility = Shown(!game);
         GameStatusText.Visibility = Shown(game);
@@ -271,6 +306,188 @@ public partial class MainWindow : Window
         Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
     }
 
+    // The Record button writes the marker file, naming a new video, and the running game records until the file goes.
+    private void OnGameRecordChanged(object sender, RoutedEventArgs e)
+    {
+        if (GameRecordButton.IsChecked == true)
+        {
+            StartRecording();
+        }
+        else
+        {
+            EndRecording();
+        }
+
+        Dispatcher.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+    }
+
+    private void StartRecording()
+    {
+        GameRecordButton.IsChecked = false;
+        if (_game is null || _paths.GameRecordFolder is null)
+        {
+            return;
+        }
+
+        if (!OnPath("ffmpeg.exe"))
+        {
+            _log.Add("Recording needs ffmpeg on the PATH. Install it with: winget install Gyan.FFmpeg", LogKind.Error);
+            return;
+        }
+
+        string video;
+        try
+        {
+            video = RecordVideo(File.Exists);
+            Directory.CreateDirectory(Path.GetDirectoryName(video)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(_paths.GameRecordFile)!);
+            // The video, its frame rate and its height (0 for the window's): what the game reads.
+            File.WriteAllText(_paths.GameRecordFile, $"{video}\n{(RecordFpsBox.SelectedItem is int rate ? rate : 60)}\n{RecordHeight()}");
+        }
+        catch (Exception exception) when (IsFileError(exception) || exception is ArgumentException or NotSupportedException)
+        {
+            _log.Add($"Couldn't start recording: {exception.Message}", LogKind.Warning);
+            return;
+        }
+
+        _recordingVideo = video;
+        GameRecordButton.IsChecked = true;
+        _recordWatch.Start();
+        _log.Add($"Recording {video}", LogKind.Step);
+    }
+
+    // Takes the marker away, which the game finishes its video on. Also with no recording on, to clear a marker left behind.
+    private void EndRecording()
+    {
+        _recordWatch.Stop();
+        GameRecordButton.IsChecked = false;
+        try
+        {
+            File.Delete(_paths.GameRecordFile);
+        }
+        catch (Exception exception) when (IsFileError(exception))
+        {
+            _log.Add($"Couldn't stop recording: {exception.Message}", LogKind.Warning);
+        }
+
+        if (_recordingVideo is { } video)
+        {
+            _recordingVideo = null;
+            _log.Add($"Recorded {video}", LogKind.Success);
+        }
+    }
+
+    // The game deletes the marker when its video ends by itself, as it does when the game's window changes size.
+    private void WatchRecording()
+    {
+        if (_recordingVideo is { } video && !File.Exists(_paths.GameRecordFile))
+        {
+            _recordingVideo = null;
+            EndRecording();
+            _log.Add($"The game ended the recording, as it does when its window changes size: {video}", LogKind.Warning);
+        }
+    }
+
+    // Waits for a game that was told to stop recording to finish its video: killed before, it would leave a broken
+    // file. The game keeps a second file beside the marker for as long as it has a video open.
+    private async Task VideoSavedAsync(RunningProcess game)
+    {
+        string open = _paths.GameRecordFile + ".open";
+        var limit = Stopwatch.StartNew();
+        while (File.Exists(open) && !game.HasExited && limit.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            await Task.Delay(50);
+        }
+    }
+
+    // The video a recording started now would be saved as, from the Recorder tab.
+    private string RecordVideo(Func<string, bool> exists) => RecorderOutput.File(
+        RecorderOutput.Folder(RecordFolderBox.Text, _paths.Root, _paths.GameRecordFolder!),
+        RecorderOutput.Name(RecordNameBox.Text, _paths.Profile.Name, DateTime.Now), exists);
+
+    private int RecordHeight() => RecordHeightBox.SelectedIndex is >= 0 and var index ? RecorderOutput.Heights[index] : 0;
+
+    private void ShowRecordPreview()
+    {
+        if (_paths.GameRecordFolder is null)
+        {
+            return;
+        }
+
+        try
+        {
+            RecordPreview.Foreground = this.ThemeBrush("SecondaryTextBrush");
+            RecordPreview.Text = RecordVideo(_ => false);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            RecordPreview.Foreground = this.ThemeBrush("ErrorBrush");
+            RecordPreview.Text = $"That folder can't be used: {exception.Message}";
+        }
+    }
+
+    private void OnRecorderEdited(object sender, TextChangedEventArgs e)
+    {
+        if (!_showingRecorder && RecordPreview is not null)
+        {
+            ShowRecordPreview();
+        }
+    }
+
+    // Saved as a field is left or the rate picked: a launcher that's killed never gets to save on closing.
+    private void OnRecorderChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_showingRecorder && IsLoaded)
+        {
+            SaveSettings();
+        }
+    }
+
+    private void BrowseRecordFolder(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Where to save recordings" };
+        try
+        {
+            string current = RecordFolder();
+            if (Directory.Exists(current))
+            {
+                dialog.InitialDirectory = current;
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            // What is typed isn't a folder: the dialog opens where Windows puts it.
+        }
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            // Inside the repo the path stays relative, so the setting reads the same wherever the repo is.
+            string relative = Path.GetRelativePath(_paths.Root, dialog.FolderName);
+            RecordFolderBox.Text = relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? dialog.FolderName : relative;
+            SaveSettings();
+        }
+    }
+
+    private void OpenRecordFolder(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string folder = RecordFolder();
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception exception) when (IsRunError(exception) || exception is ArgumentException or NotSupportedException)
+        {
+            _log.Add($"The folder didn't open: {exception.Message}", LogKind.Warning);
+        }
+    }
+
+    private string RecordFolder() => RecorderOutput.Folder(RecordFolderBox.Text, _paths.Root, _paths.GameRecordFolder!);
+
+    private static bool OnPath(string file) => (Environment.GetEnvironmentVariable("PATH") ?? "")
+        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Any(folder => File.Exists(Path.Combine(folder, file)));
+
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
     private static bool IsFileError(Exception exception) => exception is IOException or UnauthorizedAccessException;
@@ -312,6 +529,15 @@ public partial class MainWindow : Window
         WarningsFilter.IsChecked = settings.ShowLogWarnings;
         ErrorsFilter.IsChecked = settings.ShowLogErrors;
         ShowStartEnabled();
+        _showingRecorder = true;
+        RecordFolderBox.Text = settings.RecordFolder;
+        RecordNameBox.Text = settings.RecordFileName;
+        RecordHeightBox.ItemsSource = RecorderOutput.Heights.Select(RecorderOutput.HeightName).ToArray();
+        RecordHeightBox.SelectedIndex = Array.IndexOf(RecorderOutput.Heights, RecorderOutput.Height(settings.RecordHeight));
+        RecordFpsBox.ItemsSource = RecorderOutput.FrameRates;
+        RecordFpsBox.SelectedItem = RecorderOutput.FrameRate(settings.RecordFramesPerSecond);
+        _showingRecorder = false;
+        ShowRecordPreview();
     }
 
     // The Play tab's form, with what the rest of the window holds.
@@ -324,6 +550,10 @@ public partial class MainWindow : Window
         settings.ShowLogWarnings = WarningsFilter.IsChecked == true;
         settings.ShowLogErrors = ErrorsFilter.IsChecked == true;
         settings.SettingsTab = SettingsView?.ActiveTab ?? "";
+        settings.RecordFolder = RecordFolderBox.Text.Trim();
+        settings.RecordFileName = RecordNameBox.Text.Trim();
+        settings.RecordFramesPerSecond = RecordFpsBox.SelectedItem is int rate ? rate : 60;
+        settings.RecordHeight = RecordHeight();
         return settings;
     }
 
@@ -385,8 +615,6 @@ public partial class MainWindow : Window
         return started.Task;
     }
 
-    private void BuildOnly(object sender, RoutedEventArgs e) => StartBuild();
-
     // Build only: the steps Run would take, with a fresh log, and no game started after them. True when it built.
     private Task<bool> StartBuild()
     {
@@ -395,7 +623,11 @@ public partial class MainWindow : Window
             return Task.FromResult(false);
         }
 
-        _log.Restart();
+        // A running game keeps its log.
+        if (_game is null)
+        {
+            _log.Restart();
+        }
         return BuildOnlyAsync();
     }
 
@@ -429,6 +661,19 @@ public partial class MainWindow : Window
         }
     }
 
+    // The usual slot, or the restart slot while a game runs from the usual one and holds its DLLs, as hot reload's does.
+    private async Task<RepoPaths> FreeSlotAsync(string configuration)
+    {
+        string usualFolder = (_paths with { RestartSlot = false }).OutputFolder(configuration);
+        if (!await Task.Run(() => RunningProcess.RunsFrom(_paths.Profile.ResolvedExeName + ".exe", usualFolder)))
+        {
+            return _paths with { RestartSlot = false };
+        }
+
+        _log.Add("A game runs from the usual build, so this one builds in the restart slot", LogKind.Step);
+        return _paths with { RestartSlot = true };
+    }
+
     private async Task<bool> BuildOnlyAsync()
     {
         var settings = BeginRun();
@@ -439,9 +684,8 @@ public partial class MainWindow : Window
         bool built = false;
         try
         {
-            // The game holds its DLLs, so it's stopped as Play stops it.
-            await StopGamesAsync();
-            built = await PrepareGameAsync(settings, _paths with { RestartSlot = false }, null, buildOnly: true) is not null;
+            // A running game holds only its copy of the build, so it's left running.
+            built = await PrepareGameAsync(settings, await FreeSlotAsync(settings.Configuration), null, buildOnly: true) is not null;
         }
         catch (Exception exception) when (IsRunError(exception))
         {
@@ -449,7 +693,8 @@ public partial class MainWindow : Window
         }
         finally
         {
-            SetBusy(false, StatusUnlessStopped(built ? "Built" : "Build failed"), failed: !built && !_stopRequested);
+            string status = built ? _game is null ? "Built" : "Built. Play again to run it" : "Build failed";
+            SetBusy(false, StatusUnlessStopped(status), failed: !built && !_stopRequested);
         }
 
         return built && !_stopRequested;
@@ -486,7 +731,8 @@ public partial class MainWindow : Window
 
         var settings = BeginRun();
         settings.LoadOverride = current is null ? null : load;
-        var paths = _paths with { RestartSlot = current is not null && !_gameInRestartSlot };
+        // Only hot reload's game holds a build's own files, so only it needs the other slot.
+        var paths = _paths with { RestartSlot = current is not null && !_gameInRestartSlot && (_gameWatches || settings.Watches) };
         _restartingGame = current;
 
         bool replacing = false;
@@ -495,6 +741,7 @@ public partial class MainWindow : Window
             if (current is null)
             {
                 await StopGamesAsync();
+                paths = await FreeSlotAsync(settings.Configuration);
             }
             else
             {
@@ -506,6 +753,15 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (!settings.Watches)
+            {
+                next = next with { Game = await CopyForRunAsync(next, settings.Configuration) };
+                if (_stopRequested)
+                {
+                    return;
+                }
+            }
+
             if (current is not null)
             {
                 if ((load && !await SaveForRestartAsync(current)) || _stopRequested)
@@ -514,7 +770,7 @@ public partial class MainWindow : Window
                 }
 
                 SetRestartStatus(current, "Starting the new build…");
-                StopButton.IsEnabled = false;
+                SetCanStop(false);
                 await StopGameAsync();
             }
 
@@ -578,8 +834,25 @@ public partial class MainWindow : Window
             SaveSettings();
         }
 
-        return new PreparedGame(plan, buildSeconds, planPaths);
+        return new PreparedGame(plan, buildSeconds, planPaths, plan.Game);
     }
+
+    // Copies the build to a run folder no game is using. Returns the command that starts the game there.
+    private Task<Command> CopyForRunAsync(PreparedGame next, string configuration) => Task.Run(() =>
+    {
+        string exe = Path.GetFileName(next.Game.FileName);
+        for (int copy = 0; copy < 2; copy++)
+        {
+            string folder = next.Paths.RunFolder(configuration, copy);
+            if (!RunningProcess.RunsFrom(exe, folder))
+            {
+                RunCopy.Update(next.Paths.OutputFolder(configuration), folder);
+                return next.Game with { FileName = Path.Combine(folder, exe) };
+            }
+        }
+
+        throw new IOException("Games are running from both run folders. Close one and try again.");
+    });
 
     // The plan for paths. A restart that may reuse the running game's slot does, when that slot needs no build.
     private Task<(LaunchPlan Plan, RepoPaths Paths)> PlanAsync(LaunchSettings settings, RepoPaths paths, RunningProcess? current)
@@ -677,7 +950,7 @@ public partial class MainWindow : Window
     private async Task RunGameAsync(PreparedGame next, LaunchSettings settings, string? saveFolder, TaskCompletionSource<bool>? started)
     {
         bool watches = settings.Watches;
-        var (command, embedded) = await EmbedAsync(next.Plan.Game);
+        var (command, embedded) = await EmbedAsync(next.Game);
         string statusFile = Path.Combine(_paths.GameFolder, "obj", $"restart-{Guid.NewGuid():N}.status");
         Directory.CreateDirectory(Path.GetDirectoryName(statusFile)!);
         command = command with
@@ -1001,13 +1274,30 @@ public partial class MainWindow : Window
 
     private void TogglePlay()
     {
-        if (StopButton.IsEnabled)
+        if (_canStop)
+        {
             Stop(this, new RoutedEventArgs());
+        }
         else if (PlayButton.IsEnabled)
+        {
             StartPlay();
+        }
     }
 
     private async void Stop(object sender, RoutedEventArgs e) => await StopAsync();
+
+    // The footer's one button: Build while nothing runs, Stop while a build, start or game does.
+    private void BuildOrStop(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _game is not null)
+        {
+            Stop(sender, e);
+        }
+        else
+        {
+            StartBuild();
+        }
+    }
 
     private async Task StopAsync()
     {
@@ -1029,14 +1319,19 @@ public partial class MainWindow : Window
     private async Task StopGameAsync()
     {
         var game = _game;
+        bool recording = _recordingVideo is not null;
         _game = null;
-        StopButton.IsEnabled = _busy;
-        ShowGamePlaying();
+        SetCanStop(_busy);
         if (game is not null)
         {
             // The view clears at once; the kill can take a moment.
             GameHost.Visibility = Visibility.Hidden;
             RestoreLauncherFocus();
+            if (recording)
+            {
+                await VideoSavedAsync(game);
+            }
+
             await Task.Run(game.Kill);
             if (!_busy)
             {
@@ -1054,12 +1349,31 @@ public partial class MainWindow : Window
         _spinner.Show(LaunchForm.EmbedsGame && (_busy || starting) && !GameHost.HasGame);
     }
 
-    // The title bar's Play/Stop switch fills Play while a game builds, starts or runs, and Stop while none does.
+    // The title bar's Play/Stop switch fills Play while a game builds, starts or runs, and Stop while none does. The
+    // footer's Build button turns into Stop then.
     private void ShowGamePlaying()
     {
         bool playing = _busy || _game is not null;
         GamePlayButton.Tag = playing;
         GameStopButton.Tag = !playing;
+        BuildButton.Content = playing ? "Stop" : "Build";
+        BuildButton.ToolTip = playing ? "Stop the build or the game (§)" : BuildToolTip;
+        BuildButton.IsEnabled = playing ? _canStop : true;
+        // A game that ends finishes its video by itself.
+        GameRecordButton.IsEnabled = _game is not null;
+        if (_game is null && _recordingVideo is not null)
+        {
+            EndRecording();
+        }
+    }
+
+    private const string BuildToolTip = "Build what changed, as Run would, without starting the game.";
+
+    private void SetCanStop(bool canStop)
+    {
+        _canStop = canStop;
+        GameStopButton.IsEnabled = canStop;
+        ShowGamePlaying();
     }
 
     private void SetBusy(bool busy, string status, bool failed = false)
@@ -1069,10 +1383,8 @@ public partial class MainWindow : Window
         PlayButton.IsEnabled = !busy;
         BuildExeButton.IsEnabled = !busy;
         RunExeButton.IsEnabled = !busy;
-        BuildButton.IsEnabled = !busy;
-        StopButton.IsEnabled = busy || _game is not null;
         ShowGameSpinner();
-        ShowGamePlaying();
+        SetCanStop(busy || _game is not null);
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
         Progress.IsIndeterminate = busy;
         _taskbar.Show(busy, _game is not null, failed, status);
@@ -1126,6 +1438,7 @@ public partial class MainWindow : Window
             SetRestartStatus(current, "canceled");
         }
         _step?.Kill();
+        EndRecording();
 
         // A plain game keeps running. dotnet watch has no window of its own, so it would be left with no way to stop it.
         if (_gameWatches)

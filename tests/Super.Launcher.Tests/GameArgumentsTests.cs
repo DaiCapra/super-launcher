@@ -49,6 +49,44 @@ public class GameArgumentsTests
         Assert.Equal(["--seed", "1", "--scenario", "lake", "--stats"], GameArguments.For(settings, null, game));
     }
 
+    [Fact]
+    public void Ticked_Switches_Add_Their_Arguments_After_The_Configuration()
+    {
+        var game = new GameProfile
+        {
+            Configurations = [new LaunchConfiguration { Name = "Lake", Arguments = ["--scenario", "lake"] }],
+            Switches =
+            [
+                new LaunchSwitch { Name = "Stats", Arguments = ["--stats"] },
+                new LaunchSwitch { Name = "Fog", Arguments = ["--fog", "thick"] },
+                new LaunchSwitch { Name = "Rain", Arguments = ["--rain"] },
+            ],
+        };
+        var settings = new LaunchSettings { ConfigurationName = "Lake", Switches = ["Rain", "Stats", "Gone"], ExtraArgs = "--vsync" };
+
+        Assert.Equal(["--scenario", "lake", "--stats", "--rain", "--vsync"], GameArguments.For(settings, null, game));
+    }
+
+    [Theory]
+    [InlineData("DirectX 12", "--gpu d3d12 --stats")]
+    [InlineData("", "--stats")]
+    [InlineData("Gone", "--stats")]
+    public void The_Picked_Renderer_Adds_Its_Arguments(string name, string expected)
+    {
+        var game = new GameProfile
+        {
+            Renderers =
+            [
+                new LaunchSwitch { Name = "Vulkan", Arguments = ["--gpu", "vulkan"] },
+                new LaunchSwitch { Name = "DirectX 12", Arguments = ["--gpu", "d3d12"] },
+            ],
+        };
+
+        var arguments = GameArguments.For(new LaunchSettings { Renderer = name, ExtraArgs = "--stats" }, null, game);
+
+        Assert.Equal(expected, string.Join(" ", arguments));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("Gone")]

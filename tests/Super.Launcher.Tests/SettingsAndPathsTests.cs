@@ -131,6 +131,40 @@ public class SettingsAndPathsTests
     }
 
     [Fact]
+    public void Profile_Reads_Switches()
+    {
+        var item = Assert.Single(TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj",
+              "switches": [ { "name": "Stats", "description": "Frame times", "arguments": ["--stats"] } ] }
+            """).Switches);
+
+        Assert.Equal("Stats", item.Name);
+        Assert.Equal("Frame times", item.Description);
+        Assert.Equal(["--stats"], item.Arguments);
+    }
+
+    [Fact]
+    public void Profile_Reads_Renderers()
+    {
+        var renderer = Assert.Single(TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj", "renderers": [ { "name": "Vulkan", "arguments": ["--gpu", "vulkan"] } ] }
+            """).Renderers);
+
+        Assert.Equal("Vulkan", renderer.Name);
+        Assert.Equal(["--gpu", "vulkan"], renderer.Arguments);
+    }
+
+    [Fact]
+    public void Profile_Refuses_Two_Switches_With_One_Name()
+    {
+        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
+            { "name": "X", "gameProject": "x.csproj", "switches": [ { "name": "Stats" }, { "name": "Stats" } ] }
+            """));
+
+        Assert.Contains("two switches are named \"Stats\"", error.Message);
+    }
+
+    [Fact]
     public void Profile_Refuses_Two_Configurations_With_One_Name()
     {
         var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""

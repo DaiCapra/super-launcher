@@ -59,14 +59,27 @@ public sealed class GameProfile
     // Named ways to start the game, picked from a dropdown. See LaunchConfiguration.
     public LaunchConfiguration[] Configurations { get; set; } = [];
 
+    // Checkboxes on the Play tab, each adding its arguments while ticked. See LaunchSwitch.
+    public LaunchSwitch[] Switches { get; set; } = [];
+
+    // What the game can draw with, such as Vulkan, picked from a dropdown. Empty hides it.
+    public LaunchSwitch[] Renderers { get; set; } = [];
+
     // The arguments for each way to start the game. Null hides the start choice.
     public GameStarts? Starts { get; set; }
 
     // The game reads SUPER_LAUNCHER_MUTE_FILE to follow the toolbar's mute switch.
     public bool GameSoundToggle { get; set; }
 
+    // Where the toolbar's Record button saves videos of the running game, relative to the repo root. The game reads
+    // SUPER_LAUNCHER_RECORD_FILE: while that file exists, it records to the mp4 the file names. Null hides the button.
+    public string? GameRecordFolder { get; set; }
+
     // The Settings tab's tabs, each editing one of the game's JSON files. Null hides the Settings tab.
     public SettingsProfile? Settings { get; set; }
+
+    // The Recordings tab: the game's script that lists and makes recordings. Null hides the tab.
+    public RecordingsProfile? Recordings { get; set; }
 
     public string TargetFramework { get; set; } = "net10.0";
 
@@ -80,6 +93,9 @@ public sealed class GameProfile
     // The configuration with this name, or null for none or an unknown one.
     public LaunchConfiguration? Configuration(string name) =>
         name == "" ? null : Configurations.FirstOrDefault(configuration => configuration.Name == name);
+
+    // The renderer with this name, or null for the game's default or an unknown one.
+    public LaunchSwitch? Renderer(string name) => name == "" ? null : Renderers.FirstOrDefault(renderer => renderer.Name == name);
 
     [JsonIgnore]
     public string ResolvedExeName => ExeName ?? Path.GetFileNameWithoutExtension(GameProject);
@@ -107,6 +123,26 @@ public sealed class GameProfile
             throw new JsonException($"{file}: two configurations are named \"{configurationName}\".");
         }
 
+        if (profile.Switches.Any(item => string.IsNullOrWhiteSpace(item.Name)))
+        {
+            throw new JsonException($"{file}: every switch needs a \"name\".");
+        }
+
+        if (Twice(profile.Switches.Select(item => item.Name)) is { } switchName)
+        {
+            throw new JsonException($"{file}: two switches are named \"{switchName}\".");
+        }
+
+        if (profile.Renderers.Any(renderer => string.IsNullOrWhiteSpace(renderer.Name)))
+        {
+            throw new JsonException($"{file}: every renderer needs a \"name\".");
+        }
+
+        if (Twice(profile.Renderers.Select(renderer => renderer.Name)) is { } rendererName)
+        {
+            throw new JsonException($"{file}: two renderers are named \"{rendererName}\".");
+        }
+
         if (profile.Settings is { } settings)
         {
             if (settings.Tabs.Any(tab => string.IsNullOrWhiteSpace(tab.Name) || tab.AllFiles.Length == 0))
@@ -118,6 +154,11 @@ public sealed class GameProfile
             {
                 throw new JsonException($"{file}: two settings tabs are named \"{tabName}\".");
             }
+        }
+
+        if (profile.Recordings is { } recordings && string.IsNullOrWhiteSpace(recordings.Script))
+        {
+            throw new JsonException($"{file}: \"recordings\" needs a \"script\".");
         }
 
         return profile;

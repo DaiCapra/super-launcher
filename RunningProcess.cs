@@ -83,8 +83,8 @@ public sealed class RunningProcess
     private static bool IsKillFailure(Exception exception) =>
         exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException;
 
-    // Stops game processes started from folder (and their children) that the launcher didn't start, such as one left
-    // from an earlier launcher. Returns their ids.
+    // Stops game processes started from folder (and their children) that no running launcher holds, such as one left
+    // from an earlier launcher. A game another open launcher started is left running. Returns their ids.
     public static List<int> KillStrays(string exeName, string folder)
     {
         var killed = new List<int>();
@@ -95,7 +95,7 @@ public sealed class RunningProcess
                 try
                 {
                     string? path = process.MainModule?.FileName;
-                    if (path is null || !path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    if (path is null || !path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) || HasLauncher(process))
                     {
                         continue;
                     }
@@ -110,6 +110,63 @@ public sealed class RunningProcess
         }
 
         return killed;
+    }
+
+    // Whether a game process of exeName runs from folder.
+    public static bool RunsFrom(string exeName, string folder)
+    {
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exeName)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.MainModule?.FileName is { } path && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception exception) when (IsKillFailure(exception))
+                {
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // Whether a running launcher started process, directly or through dotnet watch. A parent counts only if it started
+    // before its child, so a reused id of a launcher that's gone doesn't.
+    private static bool HasLauncher(Process process)
+    {
+        string launcher = Process.GetCurrentProcess().ProcessName;
+        int? parentId = Native.ParentId(process.Handle);
+        DateTime started = process.StartTime;
+        for (int depth = 0; depth < 4 && parentId is { } id; depth++)
+        {
+            try
+            {
+                using var parent = Process.GetProcessById(id);
+                if (parent.StartTime > started)
+                {
+                    return false;
+                }
+
+                if (parent.ProcessName.Equals(launcher, StringComparison.OrdinalIgnoreCase))
+                {
+                    return !parent.HasExited;
+                }
+
+                started = parent.StartTime;
+                parentId = Native.ParentId(parent.Handle);
+            }
+            catch (Exception exception) when (exception is ArgumentException || IsKillFailure(exception))
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     // Seconds until the process shows a window, or null if it exits or takes longer than the limit. A game inside the

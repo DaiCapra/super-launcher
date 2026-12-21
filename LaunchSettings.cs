@@ -36,11 +36,25 @@ public sealed class LaunchSettings
     public bool ShowLogWarnings { get; set; } = true;
     public bool ShowLogErrors { get; set; } = true;
 
+    // The Recorder tab: where the Record button saves videos ("" for the game's gameRecordFolder; a relative path starts
+    // at the repo), what it names them (see RecorderOutput), their frame rate and the height they are scaled to (0 for
+    // the size of the game's window).
+    public string RecordFolder { get; set; } = "";
+    public string RecordFileName { get; set; } = RecorderOutput.DefaultName;
+    public int RecordFramesPerSecond { get; set; } = 60;
+    public int RecordHeight { get; set; }
+
     // The open tab of the Settings view, by name.
     public string SettingsTab { get; set; } = "";
 
     // The picked launch configuration's name, "" for none.
     public string ConfigurationName { get; set; } = "";
+
+    // The picked renderer's name (GameProfile.Renderers), "" for the game's default.
+    public string Renderer { get; set; } = "";
+
+    // The names of the ticked switches (GameProfile.Switches).
+    public string[] Switches { get; set; } = [];
 
     // Set for one start by a restart request from the game: true loads the quicksave, false starts a new world. Null follows the mode.
     [JsonIgnore]

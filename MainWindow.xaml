@@ -50,35 +50,6 @@
             </Setter>
         </Style>
 
-        <Style x:Key="LogFilterButton" TargetType="ToggleButton" BasedOn="{StaticResource ButtonStyle}">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
-            <Setter Property="Margin" Value="0,0,6,0" />
-            <Setter Property="Padding" Value="10,4" />
-            <Setter Property="IsChecked" Value="True" />
-            <Setter Property="FocusVisualStyle">
-                <Setter.Value>
-                    <Style>
-                        <Setter Property="Control.Template">
-                            <Setter.Value>
-                                <ControlTemplate>
-                                    <Rectangle Margin="2" Stroke="{StaticResource SecondaryTextBrush}"
-                                               StrokeDashArray="1 2" RadiusX="2" RadiusY="2" />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsChecked" Value="True">
-                    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
         <!-- Tabs have an accent line under the open one. -->
         <Style x:Key="TabButton" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
@@ -106,61 +77,6 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-        </Style>
-
-        <!-- One half of the title bar's Play/Stop switch. Tag True fills it: the side the game is on. -->
-        <Style x:Key="GameSwitchSegment" TargetType="Button">
-            <Setter Property="Width" Value="34" />
-            <Setter Property="Height" Value="22" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
-            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
-                            <Viewbox Width="12" Height="12">
-                                <Path Width="24" Height="24" Data="{TemplateBinding Content}" Fill="{TemplateBinding Foreground}"
-                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineJoin="Round" />
-                            </Viewbox>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="False" />
-                                </MultiDataTrigger.Conditions>
-                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}" />
-                            </MultiDataTrigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Cursor" Value="Arrow" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- The filled half of the switch: Play green, Stop grey. -->
-        <Style x:Key="PlaySegment" TargetType="Button" BasedOn="{StaticResource GameSwitchSegment}">
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Background" Value="{StaticResource SuccessBrush}" />
-                    <Setter Property="Foreground" Value="{StaticResource PanelBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="StopSegment" TargetType="Button" BasedOn="{StaticResource GameSwitchSegment}">
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
-                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
         </Style>
 
         <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
@@ -195,6 +111,12 @@
                     <RadioButton x:Name="SettingsTab" Content="Settings"
                                  GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged"
                                  Visibility="Collapsed" ToolTip="The game's settings files, from launcher.json" />
+                    <RadioButton x:Name="RecordingsTab" Content="Recordings"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged"
+                                 Visibility="Collapsed" ToolTip="The game's recordings, from launcher.json" />
+                    <RadioButton x:Name="RecorderTab" Content="Recorder"
+                                 GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged"
+                                 Visibility="Collapsed" ToolTip="Where and how the Record button saves videos of the running game" />
                     <RadioButton x:Name="OptionsTab" Content="Options"
                                  GroupName="Tab" Style="{StaticResource TabButton}" Height="32" Checked="OnTabChanged" />
                 </StackPanel>
@@ -216,8 +138,7 @@
                                 IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" />
                         <Button x:Name="GameStopButton" Style="{StaticResource StopSegment}"
                                 Content="{StaticResource StopIcon}" Click="Stop"
-                                ToolTip="Stop (§)" AutomationProperties.Name="Stop"
-                                IsEnabled="{Binding IsEnabled, ElementName=StopButton}" />
+                                ToolTip="Stop (§)" AutomationProperties.Name="Stop" IsEnabled="False" />
                     </StackPanel>
                 </Border>
                 <ToggleButton x:Name="GameMuteButton" Width="40" Height="32" Padding="0"
@@ -235,6 +156,36 @@
                                     <Setter Property="Content" Value="{StaticResource MuteIcon}" />
                                     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
                                     <Setter Property="ToolTip" Value="Unmute game sound" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                    <ToggleButton.ContentTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" FontSize="16" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                        </DataTemplate>
+                    </ToggleButton.ContentTemplate>
+                </ToggleButton>
+                <!-- Record: red while the running game saves a video of itself. -->
+                <ToggleButton x:Name="GameRecordButton" Width="40" Height="32" Padding="0"
+                              Click="OnGameRecordChanged" Visibility="Collapsed" IsEnabled="False"
+                              Content="{StaticResource RecordIcon}"
+                              AutomationProperties.Name="Record the game"
+                              ToolTipService.ShowOnDisabled="True"
+                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton" BasedOn="{StaticResource ButtonStyle}">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="ToolTip" Value="Record the running game to a video" />
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                    <Setter Property="ToolTip" Value="Stop recording and save the video" />
                                 </Trigger>
                                 <Trigger Property="IsKeyboardFocused" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
@@ -371,6 +322,63 @@
         <!-- Settings: the game's settings files, as launcher.json lists them. -->
         <local:SettingsView x:Name="SettingsView" Grid.Row="1" Visibility="Collapsed" />
 
+        <!-- Recordings: the game's script lists and makes them. -->
+        <local:RecordingsView x:Name="RecordingsView" Grid.Row="1" Visibility="Collapsed" />
+
+        <!-- Recorder: where and how the title bar's Record button saves videos of the running game. -->
+        <Border x:Name="RecorderView" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource WindowBrush}"
+                BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,4,24,16">
+                <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="OUTPUT" Style="{StaticResource SectionHeader}" />
+                    <Grid Width="640">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Folder" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
+                        <TextBox x:Name="RecordFolderBox" Grid.Column="1" Margin="0,0,0,8" LostFocus="OnRecorderChanged" TextChanged="OnRecorderEdited"
+                                 ToolTip="Where videos are saved. A relative path starts at the game's repo. Empty uses launcher.json's gameRecordFolder." />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,8">
+                            <Button Content="Browse" Margin="0,0,8,0" Click="BrowseRecordFolder" ToolTip="Pick the folder" />
+                            <Button Content="Open" Click="OpenRecordFolder" ToolTip="Show the folder in Explorer" />
+                        </StackPanel>
+                        <TextBlock Grid.Row="1" Text="File name" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" />
+                        <TextBox x:Name="RecordNameBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" LostFocus="OnRecorderChanged" TextChanged="OnRecorderEdited"
+                                 ToolTip="The video's name, without .mp4. {date} and {time} are when the recording starts, {game} the game's name. A name already taken gets a number." />
+                        <TextBlock x:Name="RecordPreview" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" TextWrapping="Wrap"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                    </Grid>
+
+                    <TextBlock Text="VIDEO" Style="{StaticResource SectionHeader}" />
+                    <Grid HorizontalAlignment="Left">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="140" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Resolution" Style="{StaticResource FieldLabel}" Margin="0,0,10,8" VerticalAlignment="Center" />
+                        <ComboBox x:Name="RecordHeightBox" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="OnRecorderChanged"
+                                  ToolTip="The video's height. The game's picture is scaled to it and keeps its shape; the game still draws at its window's size, so a height above the window's adds no detail." />
+                        <TextBlock Grid.Row="1" Text="Frames per second" Style="{StaticResource FieldLabel}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <ComboBox x:Name="RecordFpsBox" Grid.Row="1" Grid.Column="1" SelectionChanged="OnRecorderChanged"
+                                  ToolTip="The video's frame rate. The game is held to it while recording, so play keeps its usual speed." />
+                    </Grid>
+                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,12,0,0"
+                               Text="The video carries the game's sound. Changing the size of the game's window ends it. A change here counts from the next recording." />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
         <!-- Options: machine setup that isn't part of a run. -->
         <Border x:Name="OptionsView" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource WindowBrush}"
                 BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="0,1,0,0">
@@ -433,9 +441,7 @@
                     </Button>
                     <Button x:Name="RunExeButton" Content="Run exe" Margin="0,0,8,0" MinWidth="80" Click="RunExe"
                             ToolTip="Start the exe Build exe published, on its own as a player would." />
-                    <Button x:Name="StopButton" Content="Stop" Margin="0,0,8,0" MinWidth="80" Click="Stop" IsEnabled="False" />
-                    <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" Click="BuildOnly"
-                            ToolTip="Build what changed, as Run would, without starting the game. A running game is stopped first." />
+                    <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" Click="BuildOrStop" />
                     <Button x:Name="PlayButton" Content="Play" Style="{StaticResource AccentButton}" MinWidth="110" Click="Play" IsDefault="True"
                             ToolTip="Play (§). A running game is stopped first." />
                 </StackPanel>

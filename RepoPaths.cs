@@ -17,6 +17,11 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
 
     public string GameMuteFile => Path.Combine(Path.GetDirectoryName(SettingsFile)!, "game-muted");
 
+    // Holds the path of the video the running game records, while it records (see GameProfile.GameRecordFolder).
+    public string GameRecordFile => Path.Combine(Path.GetDirectoryName(SettingsFile)!, "game-recording");
+
+    public string? GameRecordFolder => Profile.GameRecordFolder is { Length: > 0 } folder ? FromRoot(folder) : null;
+
     public IEnumerable<string> SourceFolders => Profile.SourceFolders.Select(folder => Path.Combine(Root, folder));
 
     public string[] ProjectFiles =>
@@ -29,6 +34,10 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
     public string OutputFolder(string configuration) => ArtifactsPath is { } artifacts
         ? Path.Combine(artifacts, "bin", Profile.ResolvedExeName, configuration.ToLowerInvariant())
         : DefaultOutputFolder(configuration);
+
+    // A copy of a build that a game runs from (see RunCopy). Two, so a restart can fill one while the game uses the other.
+    public string RunFolder(string configuration, int copy) =>
+        Path.Combine(GameFolder, "bin", $"run-{copy}", configuration, Profile.TargetFramework);
 
     // In the usual output folder even for the restart slot, so a restarted game finds the saves of the one before.
     public string SaveFolder(string configuration) => Path.Combine(DefaultOutputFolder(configuration), "saves");
