@@ -38,6 +38,14 @@
 
             <!-- Fluent sets 14 px on its controls through this key. The WPF launcher's text is 12. -->
             <x:Double x:Key="ControlContentThemeFontSize">12</x:Double>
+
+            <!-- Parts of the scroll bars, which a vertical and a horizontal one share. -->
+            <ControlTemplate x:Key="EmptyButtonTemplate">
+                <Border Background="Transparent" />
+            </ControlTemplate>
+            <ControlTemplate x:Key="ScrollThumbTemplate">
+                <Border Name="Bd" Background="{DynamicResource ThumbBrush}" CornerRadius="4" />
+            </ControlTemplate>
         </ResourceDictionary>
     </Application.Resources>
 
@@ -285,13 +293,7 @@
                                 </RepeatButton>
                             </Track.DecreaseButton>
                             <Track.IncreaseButton>
-                                <RepeatButton Name="PART_IncreaseButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <RepeatButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent" />
-                                        </ControlTemplate>
-                                    </RepeatButton.Template>
-                                </RepeatButton>
+                                <RepeatButton Name="PART_IncreaseButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Template="{StaticResource EmptyButtonTemplate}" />
                             </Track.IncreaseButton>
                             <Thumb Width="12" Height="12" Classes="SeekThumb">
                                 <Thumb.Template>
@@ -565,30 +567,12 @@
                                Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
                                ViewportSize="{TemplateBinding ViewportSize}">
                             <Track.DecreaseButton>
-                                <RepeatButton Name="PART_PageUpButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <RepeatButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent" />
-                                        </ControlTemplate>
-                                    </RepeatButton.Template>
-                                </RepeatButton>
+                                <RepeatButton Name="PART_PageUpButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Template="{StaticResource EmptyButtonTemplate}" />
                             </Track.DecreaseButton>
                             <Track.IncreaseButton>
-                                <RepeatButton Name="PART_PageDownButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <RepeatButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent" />
-                                        </ControlTemplate>
-                                    </RepeatButton.Template>
-                                </RepeatButton>
+                                <RepeatButton Name="PART_PageDownButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Template="{StaticResource EmptyButtonTemplate}" />
                             </Track.IncreaseButton>
-                            <Thumb Classes="ScrollThumb">
-                                <Thumb.Template>
-                                    <ControlTemplate>
-                                        <Border Name="Bd" Background="{DynamicResource ThumbBrush}" CornerRadius="4" />
-                                    </ControlTemplate>
-                                </Thumb.Template>
-                            </Thumb>
+                            <Thumb Classes="ScrollThumb" Template="{StaticResource ScrollThumbTemplate}" />
                         </Track>
                     </Border>
                 </ControlTemplate>
@@ -604,30 +588,12 @@
                                Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
                                ViewportSize="{TemplateBinding ViewportSize}">
                             <Track.DecreaseButton>
-                                <RepeatButton Name="PART_PageLeftButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <RepeatButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent" />
-                                        </ControlTemplate>
-                                    </RepeatButton.Template>
-                                </RepeatButton>
+                                <RepeatButton Name="PART_PageLeftButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Template="{StaticResource EmptyButtonTemplate}" />
                             </Track.DecreaseButton>
                             <Track.IncreaseButton>
-                                <RepeatButton Name="PART_PageRightButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <RepeatButton.Template>
-                                        <ControlTemplate>
-                                            <Border Background="Transparent" />
-                                        </ControlTemplate>
-                                    </RepeatButton.Template>
-                                </RepeatButton>
+                                <RepeatButton Name="PART_PageRightButton" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Template="{StaticResource EmptyButtonTemplate}" />
                             </Track.IncreaseButton>
-                            <Thumb Classes="ScrollThumb">
-                                <Thumb.Template>
-                                    <ControlTemplate>
-                                        <Border Name="Bd" Background="{DynamicResource ThumbBrush}" CornerRadius="4" />
-                                    </ControlTemplate>
-                                </Thumb.Template>
-                            </Thumb>
+                            <Thumb Classes="ScrollThumb" Template="{StaticResource ScrollThumbTemplate}" />
                         </Track>
                     </Border>
                 </ControlTemplate>

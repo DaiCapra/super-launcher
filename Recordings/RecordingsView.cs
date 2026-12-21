@@ -248,8 +248,7 @@ internal sealed partial class RecordingsView : Border
         _video.Ended += (_, _) =>
         {
             // The video loops.
-            _video.Play();
-            ShowPlaying(true, stopped: false);
+            PlayVideo();
         };
         _video.Failed += (_, reason) => OnVideoFailed(reason);
         HookSeek();

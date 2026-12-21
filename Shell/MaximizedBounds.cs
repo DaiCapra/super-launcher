@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Win32;
+using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
@@ -13,13 +13,6 @@ public sealed class MaximizedBounds
 {
     private const uint WmGetMinMaxInfo = 0x0024;
     private const uint WmWindowPosChanging = 0x0046;
-    private const uint SwpNoSize = 0x0001;
-    private const uint SwpNoMove = 0x0002;
-    private const int GwlStyle = -16;
-    private const long WsMaximize = 0x01000000;
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
-    private const uint MonitorDefaultToNearest = 2;
 
     private readonly Window _window;
     private readonly Func<bool> _coverTaskbar;
@@ -56,16 +49,16 @@ public sealed class MaximizedBounds
         bool maximized = _window.WindowState == WindowState.Maximized;
         _window.Topmost = maximized && _coverTaskbar();
         if (!_native || !maximized || !_coverTaskbar() || _window.TryGetPlatformHandle() is not { HandleDescriptor: "HWND" } handle
-            || Area(handle.Handle) is not (var area, _))
+            || Area(handle.Handle) is not { } area)
         {
             return;
         }
 
-        SetWindowPos(handle.Handle, IntPtr.Zero, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, SwpNoZOrder | SwpNoActivate);
+        SetWindowPos(handle.Handle, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, SwpNoZOrder | SwpNoActivate);
     }
 
-    // The area a maximized window fills, and the monitor it's on. Null while the work area is right, which Avalonia does.
-    private (ScreenRect Area, ScreenRect Monitor)? Area(IntPtr window)
+    // The area a maximized window fills: the whole monitor it's on. Null while the work area is right, which Avalonia does.
+    private ScreenRect? Area(IntPtr window)
     {
         if (!_coverTaskbar())
         {
@@ -74,7 +67,7 @@ public sealed class MaximizedBounds
 
         var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? (info.Monitor, info.Monitor) : null;
+        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? info.Monitor : null;
     }
 
     private IntPtr Hook(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -83,62 +76,32 @@ public sealed class MaximizedBounds
         {
             var minMax = Marshal.PtrToStructure<MinMaxInfo>(lParam);
             _frame = Math.Max(0, -minMax.MaxPosition.X);
-            if (Area(hwnd) is not (var area, var monitor))
+            if (Area(hwnd) is not { } area)
             {
                 return IntPtr.Zero;
             }
 
-            minMax.MaxPosition = new Point32 { X = area.Left - monitor.Left - _frame, Y = area.Top - monitor.Top - _frame };
-            minMax.MaxSize = new Point32 { X = area.Right - area.Left + 2 * _frame, Y = area.Bottom - area.Top + 2 * _frame };
+            minMax.MaxPosition = new Point32 { X = -_frame, Y = -_frame };
+            minMax.MaxSize = new Point32 { X = area.Width + 2 * _frame, Y = area.Height + 2 * _frame };
             Marshal.StructureToPtr(minMax, lParam, true);
             handled = true;
         }
         else if (message == WmWindowPosChanging && (GetWindowLongPtr(hwnd, GwlStyle).ToInt64() & WsMaximize) != 0
-            && Area(hwnd) is (var cover, _))
+            && Area(hwnd) is { } cover)
         {
             var position = Marshal.PtrToStructure<WindowPos>(lParam);
             if ((position.Flags & (SwpNoMove | SwpNoSize)) != (SwpNoMove | SwpNoSize))
             {
                 position.X = cover.Left - _frame;
                 position.Y = cover.Top - _frame;
-                position.Width = cover.Right - cover.Left + 2 * _frame;
-                position.Height = cover.Bottom - cover.Top + 2 * _frame;
+                position.Width = cover.Width + 2 * _frame;
+                position.Height = cover.Height + 2 * _frame;
                 Marshal.StructureToPtr(position, lParam, false);
                 handled = true;
             }
         }
 
         return IntPtr.Zero;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ScreenRect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int Size;
-        public ScreenRect Monitor;
-        public ScreenRect Work;
-        public uint Flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]

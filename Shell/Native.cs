@@ -9,18 +9,25 @@ internal static class Native
     public const int GwlStyle = -16;
     public const uint GwChild = 5;
     public const uint GaRoot = 2;
+    public const uint SwpNoSize = 0x0001;
+    public const uint SwpNoMove = 0x0002;
     public const uint SwpNoZOrder = 0x0004;
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpAsyncWindowPos = 0x4000;
     public const uint WmSize = 0x0005;
     public const int StdInputHandle = -10;
     public const uint HandleFlagInherit = 1;
+    public const uint MonitorDefaultToNearest = 2;
+    public const long WsMaximize = 0x01000000;
     public const long WsChild = 0x40000000;
     public const long WsVisible = 0x10000000;
     public const long WsClipChildren = 0x02000000;
 
     // The window procedure of the game's container, kept in a static field by its owner so it isn't collected.
     public delegate IntPtr WindowProcedure(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    // The callback of a keyboard hook, kept in a field by its owner for the same reason.
+    public delegate IntPtr HookProcedure(int code, IntPtr message, IntPtr data);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct ScreenRect
@@ -33,6 +40,15 @@ internal static class Native
         public readonly int Width => Right - Left;
 
         public readonly int Height => Bottom - Top;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MonitorInfo
+    {
+        public int Size;
+        public ScreenRect Monitor;
+        public ScreenRect Work;
+        public uint Flags;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -109,4 +125,34 @@ internal static class Native
 
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int id, HookProcedure callback, IntPtr module, uint thread);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetKeyboardLayout(uint thread);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern short VkKeyScanEx(char character, IntPtr layout);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int key);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    [DllImport("ole32.dll")]
+    public static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context, ref Guid iid, out IntPtr result);
 }

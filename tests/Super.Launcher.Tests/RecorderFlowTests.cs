@@ -36,75 +36,6 @@ public sealed class RecorderFlowTests
         }
         """;
 
-    private sealed class RecordGame : IDisposable
-    {
-        private readonly TestGameFolder _folder;
-
-        public RecordGame()
-        {
-            Name = "LauncherRec" + Guid.NewGuid().ToString("N")[..8];
-            _folder = new TestGameFolder($$"""
-                { "name": "{{Name}}", "gameProject": "src/{{Name}}.csproj", "engineFolder": "", "gameRecordFolder": "clips" }
-                """);
-            string src = Path.Combine(_folder.Root, "src");
-            Directory.CreateDirectory(src);
-            File.WriteAllText(Path.Combine(src, Name + ".csproj"), """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <OutputType>Exe</OutputType>
-                    <TargetFramework>net10.0</TargetFramework>
-                    <ImplicitUsings>enable</ImplicitUsings>
-                  </PropertyGroup>
-                </Project>
-                """);
-            File.WriteAllText(Path.Combine(src, "Program.cs"), Program);
-        }
-
-        public string Name { get; }
-
-        public RepoPaths Paths => _folder.Paths;
-
-        public void Dispose()
-        {
-            foreach (var process in Process.GetProcessesByName(Name))
-            {
-                using (process)
-                {
-                    try
-                    {
-                        if (process.MainModule?.FileName?.StartsWith(_folder.Root, StringComparison.OrdinalIgnoreCase) == true)
-                        {
-                            process.Kill(entireProcessTree: true);
-                            process.WaitForExit(5000);
-                        }
-                    }
-                    catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
-                    {
-                    }
-                }
-            }
-
-            string settings = Path.GetDirectoryName(Paths.SettingsFile)!;
-            for (int attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    _folder.Dispose();
-                    break;
-                }
-                catch (IOException) when (attempt < 20)
-                {
-                    Thread.Sleep(250);
-                }
-            }
-
-            if (Directory.Exists(settings))
-            {
-                Directory.Delete(settings, recursive: true);
-            }
-        }
-    }
-
     private static void Click(ToggleButton button, bool on)
     {
         button.IsChecked = on;
@@ -115,13 +46,13 @@ public sealed class RecorderFlowTests
     public async Task TheMarkerFollowsTheRecordButtonAndStopWaitsForTheVideo()
     {
         Assert.SkipUnless(Platform.OnPath("ffmpeg"), "Recording needs ffmpeg on the PATH.");
-        using var game = new RecordGame();
+        using var game = new BuildableGame("LauncherRec", """, "gameRecordFolder": "clips" """, Program);
         var window = new MainWindow(game.Paths);
         WindowShots.ShowNormal(window);
         string marker = game.Paths.GameRecordFile;
 
         window.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await RecordingsTests.WaitForAsync(() => window.StatusText.Text == "Game running", 90000, "the game to run");
+        await Wait.ForAsync(() => window.StatusText.Text == "Game running", 90000, "the game to run");
         Assert.True(window.GameRecordButton.IsEnabled);
         Assert.False(File.Exists(marker));
 
@@ -131,18 +62,18 @@ public sealed class RecorderFlowTests
         string[] lines = File.ReadAllLines(marker);
         Assert.Equal(3, lines.Length);
         Assert.StartsWith(Path.Combine(game.Paths.Root, "clips"), lines[0], StringComparison.OrdinalIgnoreCase);
-        await RecordingsTests.WaitForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
+        await Wait.ForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
 
         // The button off takes the marker away at once, while the game is still finishing its video.
         Click(window.GameRecordButton, false);
         Assert.False(File.Exists(marker));
-        await RecordingsTests.WaitForAsync(() => File.Exists(marker + ".finished"), 10000, "the video to finish");
-        await RecordingsTests.WaitForAsync(() => !File.Exists(marker + ".open"), 10000, "the game's .open marker to go");
+        await Wait.ForAsync(() => File.Exists(marker + ".finished"), 10000, "the video to finish");
+        await Wait.ForAsync(() => !File.Exists(marker + ".open"), 10000, "the game's .open marker to go");
         File.Delete(marker + ".finished");
 
         // Stop in the middle of a recording: the launcher waits for the video before it kills the game.
         Click(window.GameRecordButton, true);
-        await RecordingsTests.WaitForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
+        await Wait.ForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
         var clock = Stopwatch.StartNew();
         var lines2 = new List<string>();
         await window.RunCommandAsync("stop", lines2.Add);

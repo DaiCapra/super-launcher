@@ -78,5 +78,5 @@ public class RemoteControlTests
         Assert.True(RemoteControl.PipeName(P(@"C:\Games\Trains")).Length < 60);
     }
 
-    private static string NewPipe() => "Super.Launcher.Tests." + Guid.NewGuid().ToString("N");
+    private static string NewPipe() => "SLT." + Guid.NewGuid().ToString("N")[..20];
 }

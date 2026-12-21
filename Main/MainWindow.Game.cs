@@ -33,7 +33,10 @@ public partial class MainWindow
             GameHost.IsVisible = shown;
             if (shown)
             {
-                _gameWindowShown = true;
+                if (_game is not null)
+                {
+                    _game.WindowShown = true;
+                }
                 GameHost.Fit();
                 FocusGameIfSelected();
             }
@@ -115,7 +118,7 @@ public partial class MainWindow
     // Avalonia's content, so the spinner is shown only while the host is hidden, which it is while there is no game.
     private void ShowGameSpinner()
     {
-        bool starting = _game is not null && (_gameWatches || !_gameWindowShown);
+        bool starting = _game is { } game && (game.Watches || !game.WindowShown);
         _spinner.Show(Embeds && (_busy || starting) && !GameHost.HasGame);
     }
 

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace Super.Launcher;
@@ -20,19 +21,27 @@ internal interface ISettingsPage
     void Flush() { }
 }
 
-internal sealed record SettingsPageContext(SettingsTabProfile Tab, SettingsProfile Profile, SettingsFiles Files, Control Resources);
+internal sealed record SettingsPageContext(SettingsTabProfile Tab, SettingsProfile Profile, SettingsFiles Files, Control Resources)
+{
+    // Puts the tab's note, if it has one, at the top of its page.
+    public void AddNote(DockPanel view)
+    {
+        if (Tab.Note is { } note)
+        {
+            var text = new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 4), Foreground = Resources.ThemeBrush("SecondaryTextBrush") };
+            DockPanel.SetDock(text, Dock.Top);
+            view.Children.Add(text);
+        }
+    }
+}
 
 internal static class SettingsPages
 {
-    public const string File = SettingsKind.File;
-    public const string Overrides = SettingsKind.Overrides;
-    public const string Curves = SettingsKind.Curves;
-
     public static readonly Dictionary<string, Func<SettingsPageContext, ISettingsPage>> Kinds = new()
     {
-        [File] = context => new FileSettingsPage(context),
-        [Overrides] = context => new OverrideSettingsPage(context),
-        [Curves] = context => new CurvesPage(context),
+        [SettingsKind.File] = context => new FileSettingsPage(context),
+        [SettingsKind.Overrides] = context => new OverrideSettingsPage(context),
+        [SettingsKind.Curves] = context => new CurvesPage(context),
     };
 
     public static ISettingsPage Create(SettingsPageContext context) =>
@@ -73,9 +82,9 @@ internal sealed class FileSettingsPage(SettingsPageContext context) : SettingsPa
 // only pinned fields reach the game. A group with a pinned field is bold too, and its reset button resets them all.
 internal sealed class OverrideSettingsPage : SettingsPage
 {
-    private readonly CheckBox _enabled = new() { Content = "Enabled", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly CheckBox _enabled = new() { Content = "Enabled", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _resetAll = new() { Content = "Reset all" };
-    private readonly TextBlock _count = new() { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+    private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
 
     // Each field's and group's reset button, with the fields it resets.
     private readonly List<(Button Button, IReadOnlyList<FieldRow> Rows)> _resets = [];
@@ -86,7 +95,7 @@ internal sealed class OverrideSettingsPage : SettingsPage
     {
         ToolTip.SetTip(_enabled, "Off, the game ignores every override.");
         ToolTip.SetTip(_resetAll, "Every field back to the truth file's value.");
-        var toolbar = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 4) };
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 4) };
         toolbar.Children.Add(_enabled);
         toolbar.Children.Add(_resetAll);
         toolbar.Children.Add(_count);
@@ -154,7 +163,7 @@ internal sealed class OverrideSettingsPage : SettingsPage
     // Writes the override file as a copy of truth, for a tab whose file doesn't exist yet.
     private Button CreateButton(SettingsDocument truth, string truthFile)
     {
-        var create = new Button { Content = $"Create from {Path.GetFileName(truthFile)}", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var create = new Button { Content = $"Create from {Path.GetFileName(truthFile)}", HorizontalAlignment = HorizontalAlignment.Left };
         create.Click += (_, _) =>
         {
             Context.Files.Add(OverrideDocument.CreateFrom(truth, Context.Files.FullPath(Context.Tab.File)));

@@ -19,22 +19,14 @@ public sealed class MainWindowBehaviourTests
         public OwnGame(string extra = "")
         {
             Name = "LauncherTest" + Guid.NewGuid().ToString("N")[..8];
-            _folder = new TestGameFolder($$"""{ "name": "{{Name}}", "gameProject": "src/Test.csproj"{{extra}} }""");
+            _folder = new TestGameFolder($$"""{ "name": "{{Name}}", "gameProject": "src/Test.csproj"{{extra}} }""", ownSettings: true);
         }
 
         public string Name { get; }
 
         public RepoPaths Paths => _folder.Paths;
 
-        public void Dispose()
-        {
-            string settings = Path.GetDirectoryName(Paths.SettingsFile)!;
-            _folder.Dispose();
-            if (Directory.Exists(settings))
-            {
-                Directory.Delete(settings, recursive: true);
-            }
-        }
+        public void Dispose() => _folder.Dispose();
     }
 
     private static MainWindow Open(OwnGame game)

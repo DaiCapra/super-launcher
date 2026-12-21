@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -34,7 +35,7 @@ public sealed class ComboSearch
         _matches = matches;
         _hint.Text = hint;
         _hint.Bind(TextBlock.ForegroundProperty, _hint.GetResourceObservable("SecondaryTextBrush"));
-        Avalonia.Automation.AutomationProperties.SetName(_search, hint);
+        AutomationProperties.SetName(_search, hint);
 
         // The template is there only once the box has one; its popup holds a border around the list.
         box.TemplateApplied += (_, e) => Install(e);

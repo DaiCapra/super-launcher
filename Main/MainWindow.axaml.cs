@@ -19,17 +19,12 @@ public partial class MainWindow : Window
     private readonly TaskbarStatus _taskbar;
     private readonly GameShortcut? _shortcut;
 
-    private RunningProcess? _step;
-    private RunningProcess? _game;
-    private bool _gameWatches;
+    private readonly GameBuilder _builder;
 
-    // Whether the running game's window has been in the Game tab. Once it has gone, the game is closing, not loading.
-    private bool _gameWindowShown;
-    private bool _gameInRestartSlot;
-    private RunningProcess? _restartingGame;
+    private RunningGame? _game;
+    private RunningGame? _restartingGame;
     private TaskCompletionSource<bool>? _restartSave;
     private bool _busy;
-    private bool _stopRequested;
 
     // Whether Stop would stop something now: a step or a game. The footer's Build button is Stop while one runs.
     private bool _canStop;
@@ -46,9 +41,6 @@ public partial class MainWindow : Window
     // saved, games it didn't start are left alone, and the log also goes to standard output.
     private readonly bool _background;
 
-    // A game that built: its plan, how long the build took, the paths (slot) it built in and the command that starts it.
-    private sealed record PreparedGame(LaunchPlan Plan, double BuildSeconds, RepoPaths Paths, Command Game);
-
     public MainWindow(RepoPaths paths, bool background = false)
     {
         _paths = paths;
@@ -56,6 +48,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _log = LogPanel.Log;
         _log.ToConsole = background;
+        _builder = new GameBuilder(paths, _log);
         _spinner = new LoadingSpinner(GameLoading, GameLoadingTime);
         _taskbar = new TaskbarStatus(this);
         // A filter is saved when clicked: a launcher that's killed, as a rebuild does, never gets to save on closing.
@@ -361,19 +354,19 @@ public partial class MainWindow : Window
     {
         SaveSettings();
         SettingsView.Flush();
-        _stopRequested = true;
+        _builder.RequestStop();
         if (_restartingGame is { } current)
         {
             SetRestartStatus(current, "canceled");
         }
 
-        _step?.Kill();
+        _builder.KillStep();
         EndRecording();
 
         // A plain game keeps running. dotnet watch has no window of its own, so it would be left with no way to stop it.
-        if (_gameWatches)
+        if (_game is { Watches: true } game)
         {
-            _game?.Kill();
+            game.Process.Kill();
         }
 
         base.OnClosing(e);

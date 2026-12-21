@@ -10,8 +10,6 @@ internal static class Theme
 {
     public static IBrush ThemeBrush(this Control control, string key) => (IBrush)ThemeResource(control, key);
 
-    public static Color ThemeColor(this Control control, string key) => (Color)ThemeResource(control, key);
-
     public static Geometry ThemeGeometry(this Control control, string key) => (Geometry)ThemeResource(control, key);
 
     public static FontFamily ThemeFont(this Control control, string key) => (FontFamily)ThemeResource(control, key);

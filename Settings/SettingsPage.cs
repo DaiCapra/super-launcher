@@ -17,13 +17,7 @@ internal abstract class SettingsPage : ISettingsPage
     protected SettingsPage(SettingsPageContext context)
     {
         Context = context;
-        if (context.Tab.Note is { } note)
-        {
-            var text = new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 4), Foreground = Brush("SecondaryTextBrush") };
-            DockPanel.SetDock(text, Dock.Top);
-            _view.Children.Add(text);
-        }
-
+        context.AddNote(_view);
         _view.Children.Add(new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0), Focusable = false });
     }
 

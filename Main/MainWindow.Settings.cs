@@ -13,6 +13,18 @@ public partial class MainWindow
     // What a run reports when a file or a process it needs fails it.
     private static bool IsRunError(Exception exception) => IsFileError(exception) || exception is Win32Exception;
 
+    // Deletes a file that is only housekeeping: nothing to clear, or nothing that can be, is fine.
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception exception) when (IsFileError(exception))
+        {
+        }
+    }
+
     private async void ChangeExclusionsAsync(bool add)
     {
         AddExclusionsButton.IsEnabled = RemoveExclusionsButton.IsEnabled = false;

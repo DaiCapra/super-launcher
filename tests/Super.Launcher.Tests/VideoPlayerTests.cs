@@ -23,7 +23,7 @@ public sealed class VideoPlayerTests
         player.Opened += (_, _) => opened++;
 
         player.Open(clip);
-        RecordingsTests.WaitFor(() => opened == 1, what: "the first frame");
+        Wait.For(() => opened == 1, what: "the first frame");
         Assert.InRange(player.Duration.TotalSeconds, 1.7, 2.3);
         Assert.False(player.IsPlaying);
         long first = player.FrameHash();
@@ -31,7 +31,7 @@ public sealed class VideoPlayerTests
         WindowShots.Save(window, "video-first-frame");
 
         player.Play();
-        RecordingsTests.WaitFor(() => player.Position > TimeSpan.FromSeconds(0.4), what: "playing");
+        Wait.For(() => player.Position > TimeSpan.FromSeconds(0.4), what: "playing");
         Assert.True(player.IsPlaying);
         player.Pause();
         Assert.False(player.IsPlaying);
@@ -41,7 +41,7 @@ public sealed class VideoPlayerTests
 
         player.Seek(TimeSpan.FromSeconds(1.5));
         Assert.InRange(player.Position.TotalSeconds, 1.49, 1.51);
-        RecordingsTests.WaitFor(() => player.FrameHash() != first, what: "a frame at the new place");
+        Wait.For(() => player.FrameHash() != first, what: "a frame at the new place");
         Thread.Sleep(700);
         Dispatcher.UIThread.RunJobs();
         WindowShots.Save(window, "video-after-seek");
@@ -64,7 +64,7 @@ public sealed class VideoPlayerTests
         bool opened = false;
         player.Opened += (_, _) => opened = true;
         player.Open(folder.Clip("a.mp4"));
-        RecordingsTests.WaitFor(() => opened, what: "the first frame");
+        Wait.For(() => opened, what: "the first frame");
 
         long first = player.FrameHash();
         var clock = Stopwatch.StartNew();
@@ -78,7 +78,7 @@ public sealed class VideoPlayerTests
         Assert.True(clock.ElapsedMilliseconds < 500, $"301 seeks took {clock.ElapsedMilliseconds} ms on the UI thread");
         Assert.InRange(player.Position.TotalSeconds, 1.49, 1.51);
 
-        RecordingsTests.WaitFor(() => player.FrameHash() != first, what: "a frame at the new place");
+        Wait.For(() => player.FrameHash() != first, what: "a frame at the new place");
         Thread.Sleep(600);
         Dispatcher.UIThread.RunJobs();
         long settled = player.FrameHash();
@@ -100,13 +100,13 @@ public sealed class VideoPlayerTests
         player.Ended += (_, _) => ended++;
         player.Open(folder.Clip("a.mp4"));
         player.Play();
-        RecordingsTests.WaitFor(() => ended == 1, what: "the end");
+        Wait.For(() => ended == 1, what: "the end");
         Assert.False(player.IsPlaying);
 
         long frames = player.FramesDisplayed;
         player.Play();
-        RecordingsTests.WaitFor(() => player.IsPlaying && player.Position < TimeSpan.FromSeconds(1) && player.FramesDisplayed > frames, what: "playing again");
-        RecordingsTests.WaitFor(() => ended == 2, what: "the second end");
+        Wait.For(() => player.IsPlaying && player.Position < TimeSpan.FromSeconds(1) && player.FramesDisplayed > frames, what: "playing again");
+        Wait.For(() => ended == 2, what: "the second end");
         Unload(player);
         window.Close();
     }
@@ -126,7 +126,7 @@ public sealed class VideoPlayerTests
             player.Open(file);
         }
 
-        RecordingsTests.WaitFor(() => opened >= 1, what: "the last file");
+        Wait.For(() => opened >= 1, what: "the last file");
         Thread.Sleep(300);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(1, opened);
@@ -178,12 +178,12 @@ public sealed class VideoPlayerTests
         var (window, player) = HostPlayer();
         player.Open(clip);
         player.Play();
-        RecordingsTests.WaitFor(() => player.FramesDisplayed > 3, what: "frames");
+        Wait.For(() => player.FramesDisplayed > 3, what: "frames");
 
         window.Close();
 
         string other = folder.Clip("b.mp4");
-        RecordingsTests.WaitFor(() =>
+        Wait.For(() =>
         {
             try
             {
@@ -208,7 +208,7 @@ public sealed class VideoPlayerTests
         try
         {
             player.Open(folder.Clip("a.mp4"));
-            RecordingsTests.WaitFor(() => reasons.Count == 1, what: "the failure");
+            Wait.For(() => reasons.Count == 1, what: "the failure");
             Assert.Contains("DllNotFoundException: libvlc", reasons[0]);
             Unload(player);
         }
@@ -233,18 +233,18 @@ public sealed class VideoPlayerTests
     {
         using var game = new RecordingsGame();
         string video = TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "fishing.mp4"));
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         VideoLibrary.ForcedError = "DllNotFoundException: libvlc";
         try
         {
             view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
             var leaf = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
             view.Tree.SelectedItem = leaf;
-            RecordingsTests.WaitFor(() => view.HintText.Contains("can't be played here"), what: "the hint");
+            Wait.For(() => view.HintText.Contains("can't be played here"), what: "the hint");
 
             Assert.Contains("DllNotFoundException: libvlc", view.HintText);
             Assert.Contains("Open plays it", view.HintText);
-            var open = RecordingsTests.ButtonNamed(view, "Open");
+            var open = RecordingsPage.ButtonNamed(view, "Open");
             Assert.True(open.IsVisible);
             Assert.True(open.IsEnabled, "Open still plays the file in the system's player");
             Assert.False(view.SeekBar.IsEnabled);
@@ -275,16 +275,16 @@ public sealed class VideoPlayerTests
         window.RecordingsTab.IsChecked = true;
         var view = window.RecordingsView;
         view.Load(game.Paths, game.Profile);
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
         view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
         view.Tree.SelectedItem = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
 
         // The video starts on its own, muted, and the controls come alive.
-        RecordingsTests.WaitFor(() => view.SeekBar.IsEnabled, what: "the controls");
+        Wait.For(() => view.SeekBar.IsEnabled, what: "the controls");
         Assert.True(view.Player.IsMuted);
         Assert.InRange(view.SeekBar.Maximum, 1.7, 2.3);
-        RecordingsTests.WaitFor(() => view.Player.Position > TimeSpan.FromSeconds(0.3), what: "playing");
-        RecordingsTests.WaitFor(() => view.ClockText.StartsWith("0:00 / 0:02"), what: "the clock");
+        Wait.For(() => view.Player.Position > TimeSpan.FromSeconds(0.3), what: "playing");
+        Wait.For(() => view.ClockText.StartsWith("0:00 / 0:02"), what: "the clock");
         WindowShots.Save(window, "recordings-video-playing");
 
         // A click on the bar moves the clip there and holds it while the button is down.
@@ -314,11 +314,11 @@ public sealed class VideoPlayerTests
         RequireLibrary();
         using var game = new RecordingsGame();
         TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "fishing.mp4"));
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
         var leaf = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
         view.Tree.SelectedItem = leaf;
-        RecordingsTests.WaitFor(() => view.SeekBar.IsEnabled, what: "the controls");
+        Wait.For(() => view.SeekBar.IsEnabled, what: "the controls");
         Assert.True(leaf.Focus());
 
         // Space pauses what plays, and plays what is paused; the keys act on the tree's row.
@@ -362,7 +362,7 @@ public sealed class VideoPlayerTests
     private static void Unload(VideoPlayer player)
     {
         var unloaded = player.UnloadAsync();
-        RecordingsTests.WaitFor(() => unloaded.IsCompleted, what: "the player to let go");
+        Wait.For(() => unloaded.IsCompleted, what: "the player to let go");
         Assert.True(unloaded.IsCompletedSuccessfully);
     }
 

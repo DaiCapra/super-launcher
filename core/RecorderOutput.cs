@@ -7,6 +7,9 @@ public static class RecorderOutput
 {
     public const string DefaultName = "{date}_{time}";
 
+    // Windows' set on every system, so a video can be moved between them.
+    private const string InvalidCharacters = "\"<>|:*?\\/";
+
     public static readonly int[] FrameRates = [24, 30, 60];
 
     // The heights a video can be scaled to. 0 keeps the size of the game's window.
@@ -33,7 +36,7 @@ public static class RecorderOutput
             name = name[..^4];
         }
 
-        name = string.Concat(name.Select(letter => Array.IndexOf(Path.GetInvalidFileNameChars(), letter) >= 0 ? '-' : letter)).Trim(' ', '.');
+        name = string.Concat(name.Select(letter => letter < ' ' || InvalidCharacters.Contains(letter) ? '-' : letter)).Trim(' ', '.');
         return name.Length > 0 ? name : "recording";
     }
 

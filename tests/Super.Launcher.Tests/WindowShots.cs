@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 
 namespace Super.Launcher.Tests;
@@ -11,6 +12,9 @@ public static class WindowShots
 {
     public static string Folder { get; set; } =
         Environment.GetEnvironmentVariable("SUPER_LAUNCHER_SHOTS") ?? Path.Combine(Path.GetTempPath(), "super-launcher-shots");
+
+    // The modifier of the editor's shortcuts and the recordings page: Cmd on macOS, Ctrl elsewhere.
+    public static RawInputModifiers CommandKey => OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
 
     // Shows the window at a normal size, so it isn't the maximized one the launcher opens as.
     public static void ShowNormal(Window window, double width = 920, double height = 640)

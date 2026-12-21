@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -140,7 +139,7 @@ internal sealed partial class SettingsForm
 
     private void AddGroup(Panel parent, JsonObject shape, string path, int depth)
     {
-        var chevron = new global::Avalonia.Controls.Shapes.Path { Width = 16, Height = 16, Stroke = Brush("TextBrush"), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
+        var chevron = new Avalonia.Controls.Shapes.Path { Width = 16, Height = 16, Stroke = Brush("TextBrush"), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
             StrokeLineCap = PenLineCap.Round, VerticalAlignment = VerticalAlignment.Center, Stretch = Stretch.None };
         var label = NameLabel(path);
         label.FontWeight = FontWeight.SemiBold;
@@ -304,16 +303,5 @@ internal sealed partial class SettingsForm
         }
     }
 
-    // A valid box has its own border back, which the focus and hover styles colour; an invalid one is marked.
-    private void Mark(TextBox box, bool valid)
-    {
-        if (valid)
-        {
-            box.ClearValue(TemplatedControl.BorderBrushProperty);
-        }
-        else
-        {
-            box.BorderBrush = Brush("ErrorBrush");
-        }
-    }
+    private void Mark(TextBox box, bool valid) => box.MarkValid(valid, Brush("ErrorBrush"));
 }

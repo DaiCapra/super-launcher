@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
 namespace Super.Launcher;
@@ -13,8 +12,5 @@ internal static class TaskbarGroup
 
     // Must run before the first window is shown.
     [SupportedOSPlatform("windows")]
-    public static void Join(GameProfile profile) => SetCurrentProcessExplicitAppUserModelID(Id(profile));
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    public static void Join(GameProfile profile) => Native.SetCurrentProcessExplicitAppUserModelID(Id(profile));
 }

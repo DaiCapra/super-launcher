@@ -130,7 +130,7 @@ public sealed class CompareFixesTests
     public void TheTreeKeepsWpfsRowHeightAndIndent()
     {
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(RecordingsGame.Entries(("a", "tip", "w", RecordingStatus.Passed), ("b", "tip", "w", RecordingStatus.NotRun)));
         WindowShots.Settle();
 
@@ -214,7 +214,7 @@ public sealed class CompareFixesTests
 
         // Play was pressed: the launcher is busy (a missing project ends the run soon after).
         Assert.False(window.PlayButton.IsEnabled);
-        await RecordingsTests.WaitForAsync(() => window.PlayButton.IsEnabled, 60000, "the run to end");
+        await Wait.ForAsync(() => window.PlayButton.IsEnabled, 60000, "the run to end");
         window.Close();
     }
 
@@ -244,8 +244,8 @@ public sealed class CompareFixesTests
         WindowShots.Settle();
 
         panel.Box.TextArea.Focus();
-        window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
-        window.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, "c");
+        window.KeyPress(Key.A, WindowShots.CommandKey, PhysicalKey.A, "a");
+        window.KeyPress(Key.C, WindowShots.CommandKey, PhysicalKey.C, "c");
         WindowShots.Settle();
 
         string? copied = await window.Clipboard!.TryGetTextAsync();

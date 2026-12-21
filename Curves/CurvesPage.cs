@@ -37,13 +37,7 @@ internal sealed class CurvesPage : ISettingsPage
         _save = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Save());
         _save.Stop();
 
-        if (context.Tab.Note is { } note)
-        {
-            var text = new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 4), Foreground = _secondary };
-            DockPanel.SetDock(text, Dock.Top);
-            _view.Children.Add(text);
-        }
-
+        context.AddNote(_view);
         var columns = new Grid { ColumnDefinitions = { new ColumnDefinition(340, GridUnitType.Pixel), new ColumnDefinition(1, GridUnitType.Star) } };
         columns.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var right = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0) };
@@ -279,6 +273,5 @@ internal sealed class CurvesPage : ISettingsPage
         }
     }
 
-    // The editor's dot plays while the tab shows; leaving the tab writes what's pending.
     private sealed record Item((string File, string Pointer) Key, Border Element, CurveGraph Graph, TextBlock Summary, string SearchText);
 }

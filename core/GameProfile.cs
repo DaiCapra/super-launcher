@@ -113,35 +113,9 @@ public sealed class GameProfile
             throw new JsonException($"{file} needs \"name\" and \"gameProject\".");
         }
 
-        if (profile.Configurations.Any(configuration => string.IsNullOrWhiteSpace(configuration.Name)))
-        {
-            throw new JsonException($"{file}: every configuration needs a \"name\".");
-        }
-
-        if (Twice(profile.Configurations.Select(configuration => configuration.Name)) is { } configurationName)
-        {
-            throw new JsonException($"{file}: two configurations are named \"{configurationName}\".");
-        }
-
-        if (profile.Switches.Any(item => string.IsNullOrWhiteSpace(item.Name)))
-        {
-            throw new JsonException($"{file}: every switch needs a \"name\".");
-        }
-
-        if (Twice(profile.Switches.Select(item => item.Name)) is { } switchName)
-        {
-            throw new JsonException($"{file}: two switches are named \"{switchName}\".");
-        }
-
-        if (profile.Renderers.Any(renderer => string.IsNullOrWhiteSpace(renderer.Name)))
-        {
-            throw new JsonException($"{file}: every renderer needs a \"name\".");
-        }
-
-        if (Twice(profile.Renderers.Select(renderer => renderer.Name)) is { } rendererName)
-        {
-            throw new JsonException($"{file}: two renderers are named \"{rendererName}\".");
-        }
+        CheckNames(file, "configuration", profile.Configurations.Select(configuration => configuration.Name));
+        CheckNames(file, "switch", profile.Switches.Select(item => item.Name), "switches");
+        CheckNames(file, "renderer", profile.Renderers.Select(renderer => renderer.Name));
 
         if (profile.Settings is { } settings)
         {
@@ -162,6 +136,20 @@ public sealed class GameProfile
         }
 
         return profile;
+    }
+
+    private static void CheckNames(string file, string kind, IEnumerable<string> names, string? plural = null)
+    {
+        string[] all = [.. names];
+        if (all.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new JsonException($"{file}: every {kind} needs a \"name\".");
+        }
+
+        if (Twice(all) is { } name)
+        {
+            throw new JsonException($"{file}: two {plural ?? kind + "s"} are named \"{name}\".");
+        }
     }
 
     // The first name that appears more than once, or null.

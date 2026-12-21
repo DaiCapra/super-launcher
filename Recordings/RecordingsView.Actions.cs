@@ -28,7 +28,7 @@ internal sealed partial class RecordingsView
             return;
         }
 
-        var picked = (_tree.SelectedItem as TreeViewItem)?.Tag is Node node ? node.Ids : [];
+        var picked = SelectedIds();
         string? video = _entries.Where(entry => picked.Contains(entry.Id)).Select(VideoFile).FirstOrDefault(file => file is not null);
         try
         {

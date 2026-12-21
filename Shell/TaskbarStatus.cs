@@ -131,7 +131,7 @@ internal sealed class TaskbarStatus
             {
                 var clsid = TaskbarListClass;
                 var iid = TaskbarList3Interface;
-                if (CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out var self) < 0 || self == IntPtr.Zero)
+                if (Native.CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out var self) < 0 || self == IntPtr.Zero)
                 {
                     return null;
                 }
@@ -162,8 +162,5 @@ internal sealed class TaskbarStatus
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         private delegate int SetThumbnailTooltipCall(IntPtr self, IntPtr window, [MarshalAs(UnmanagedType.LPWStr)] string tip);
-
-        [DllImport("ole32.dll")]
-        private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context, ref Guid iid, out IntPtr result);
     }
 }

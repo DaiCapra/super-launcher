@@ -25,7 +25,7 @@ internal sealed class GameShortcut : IDisposable
     private const int AltBit = 4;
     private readonly Func<IntPtr> _window;
     private readonly Func<bool> _enabled;
-    private readonly HookProc _callback;
+    private readonly HookProcedure _callback;
     private readonly IntPtr _hook;
     private readonly Shortcut _togglePlay;
     private readonly Shortcut _switchTab;
@@ -117,11 +117,4 @@ internal sealed class GameShortcut : IDisposable
     private bool LauncherInFront() => _window() is var window && window != IntPtr.Zero && GetForegroundWindow() == window;
     private static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     public void Dispose() => UnhookWindowsHookEx(_hook);
-    private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
-    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int id, HookProc callback, IntPtr module, uint thread);
-    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
-    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
-    [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanEx(char character, IntPtr layout);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 }

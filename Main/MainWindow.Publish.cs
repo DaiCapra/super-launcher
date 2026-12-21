@@ -1,10 +1,7 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
-using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -18,7 +15,7 @@ public partial class MainWindow
             return;
         }
 
-        _stopRequested = false;
+        _builder.Reset();
         SetBusy(true, "Publishing");
         _log.Add("");
         _log.Add("Build exe", LogKind.Step);
@@ -55,7 +52,7 @@ public partial class MainWindow
         }
 
         var time = Stopwatch.StartNew();
-        if (!await RunStepsAsync([plan.Publish], null))
+        if (!await _builder.RunStepsAsync([plan.Publish], null))
         {
             return StatusUnlessStopped("Build exe failed");
         }
@@ -63,7 +60,7 @@ public partial class MainWindow
         _log.Add($"Published in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
 
         SetBusy(true, "Smoke test");
-        if (!await SmokeTestAsync(plan.SmokeTest))
+        if (!await _builder.SmokeTestAsync(plan.SmokeTest))
         {
             return StatusUnlessStopped("Smoke test failed");
         }
@@ -86,39 +83,6 @@ public partial class MainWindow
         bool dirty = BuildStamp.Git(_paths.Root, "status", "--porcelain").Trim().Length > 0;
         return (hash == "" ? "nogit" : hash) + (dirty ? "-dirty" : "");
     });
-
-    // One hidden frame from the published exe. It must exit 0 within two minutes.
-    private async Task<bool> SmokeTestAsync(Command command)
-    {
-        _log.Add($"{command.Label}: {command}", LogKind.Step);
-        var running = RunningProcess.Start(command, line => _log.AddOutput(line));
-        _step = running;
-        var wait = running.WaitAsync();
-        bool finished = await Task.WhenAny(wait, Task.Delay(TimeSpan.FromMinutes(2))) == wait;
-        _step = null;
-        if (!finished)
-        {
-            running.Kill();
-            _log.Add("Smoke test took over two minutes", LogKind.Error);
-            return false;
-        }
-
-        if (_stopRequested)
-        {
-            return false;
-        }
-
-        if (wait.Result != 0)
-        {
-            _log.Add($"Smoke test failed with code {wait.Result}", LogKind.Error);
-            return false;
-        }
-
-        _log.Add("Smoke test passed", LogKind.Success);
-        return true;
-    }
-
-
 
     // The published exe, started on its own: it outlives the launcher and its output isn't logged, as for a player.
     private void RunExe()

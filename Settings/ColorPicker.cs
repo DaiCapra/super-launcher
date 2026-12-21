@@ -20,7 +20,6 @@ internal sealed class ColorPicker
     private readonly Border _preview = new() { Height = 28, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 8) };
     private readonly TextBox _hex = new() { Width = 96 };
     private readonly Button _remove = new() { Content = "Remove", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
-    private readonly IBrush _fieldBorder;
     private readonly IBrush _error;
     private JsonObject _color = [];
     private Action<JsonObject>? _changed;
@@ -29,15 +28,15 @@ internal sealed class ColorPicker
 
     public ColorPicker(Control resources)
     {
-        _fieldBorder = resources.ThemeBrush("FieldBorderBrush");
+        var fieldBorder = resources.ThemeBrush("FieldBorderBrush");
         _error = resources.ThemeBrush("ErrorBrush");
-        _preview.BorderBrush = _fieldBorder;
+        _preview.BorderBrush = fieldBorder;
         var secondary = resources.ThemeBrush("SecondaryTextBrush");
         var panel = new StackPanel { Width = 240 };
         panel.Children.Add(_preview);
         foreach (string channel in Channels)
         {
-            // Fluent's slider is 32 px high with room for tick marks; WPF's rows are 21 px, with the line's 2 px margins. The
+            // Fluent's slider is 32 px high with room for tick marks; these rows are 21 px, with the line's 2 px margins. The
             // video's thin seek bar suits, and unlike there these take the keyboard.
             var slider = new Slider { Minimum = 0, Maximum = 1, SmallChange = 0.01, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center, Height = 18, Focusable = true };
             slider.Classes.Add("SeekSlider");
@@ -87,9 +86,9 @@ internal sealed class ColorPicker
                 ["SliderTrackValueFill"] = accent,
                 ["SliderTrackValueFillPointerOver"] = accent,
                 ["SliderTrackValueFillPressed"] = accent,
-                ["SliderTrackFill"] = resources.ThemeBrush("FieldBorderBrush"),
-                ["SliderTrackFillPointerOver"] = resources.ThemeBrush("FieldBorderBrush"),
-                ["SliderTrackFillPressed"] = resources.ThemeBrush("FieldBorderBrush"),
+                ["SliderTrackFill"] = fieldBorder,
+                ["SliderTrackFillPointerOver"] = fieldBorder,
+                ["SliderTrackFillPressed"] = fieldBorder,
             },
             Child = panel,
             Padding = new Thickness(12),
@@ -179,25 +178,12 @@ internal sealed class ColorPicker
         }
 
         var bytes = ParseHex(_hex.Text ?? "");
-        MarkHex(bytes is null);
+        _hex.MarkValid(bytes is not null, _error);
         if (bytes is not null)
         {
             _color = WithBytes(_color, bytes);
             Show(hex: false);
             _changed?.Invoke(Copy());
-        }
-    }
-
-    // An invalid hex marks the box; a valid one gives its own border back, which the focus and hover styles then colour.
-    private void MarkHex(bool invalid)
-    {
-        if (invalid)
-        {
-            _hex.BorderBrush = _error;
-        }
-        else
-        {
-            _hex.ClearValue(TemplatedControl.BorderBrushProperty);
         }
     }
 
@@ -214,7 +200,7 @@ internal sealed class ColorPicker
         if (hex)
         {
             _hex.Text = Hex(_color);
-            MarkHex(false);
+            _hex.MarkValid(true, _error);
         }
 
         _preview.Background = Brush(_color);

@@ -99,14 +99,7 @@ public partial class MainWindow
     // The marker's companion, which a launcher that was killed mid-recording leaves behind.
     private void DeleteOpenMarker()
     {
-        try
-        {
-            File.Delete(_paths.GameRecordFile + ".open");
-        }
-        catch (Exception exception) when (IsFileError(exception))
-        {
-            // Nothing to clear, or nothing that can be.
-        }
+        TryDelete(_paths.GameRecordFile + ".open");
     }
 
     // Waits for a game that was told to stop recording to finish its video: killed before, it would leave a broken

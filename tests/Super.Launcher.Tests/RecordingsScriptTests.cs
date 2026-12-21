@@ -13,14 +13,14 @@ public sealed class RecordingsScriptTests
     {
         RequirePwsh();
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
 
         view.Shown();
         Assert.Contains("Reading", view.ActivityText);
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
 
         Assert.Equal("7 recordings, 0 passed, 0 failed, 7 not run", view.SummaryText);
-        Assert.Equal(7, RecordingsTests.AllLeaves(view.Tree).Count);
+        Assert.Equal(7, RecordingsPage.AllLeaves(view.Tree).Count);
         Assert.Equal("", view.ActivityText);
 
         // The first read is the only one the tab makes by itself.
@@ -34,13 +34,13 @@ public sealed class RecordingsScriptTests
     {
         RequirePwsh();
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.Shown();
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
 
-        RecordingsTests.ButtonNamed(view, "Refresh").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        RecordingsPage.ButtonNamed(view, "Refresh").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Assert.Contains("Building the game", view.ActivityText);
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the second list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the second list");
 
         Assert.True(File.Exists(Path.Combine(game.Root, "out", "recordings", "built.txt")), "-Build was passed");
         window.Close();
@@ -58,20 +58,20 @@ public sealed class RecordingsScriptTests
         window.RecordingsTab.IsChecked = true;
         var view = window.RecordingsView;
         view.Load(game.Paths, game.Profile);
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
 
         // Record the woodcutting group: two recordings, one after the other.
         var tip = (TreeViewItem)view.Tree.Items[1]!;
         var wood = (TreeViewItem)tip.Items[1]!;
         view.Tree.SelectedItem = wood;
-        var recordSelected = RecordingsTests.ButtonNamed(view, "Record selected");
+        var recordSelected = RecordingsPage.ButtonNamed(view, "Record selected");
         Assert.True(recordSelected.IsEnabled);
         recordSelected.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
-        RecordingsTests.WaitFor(() => view.ActivityText.StartsWith("Recording 1/2: "), what: "the first recording");
+        Wait.For(() => view.ActivityText.StartsWith("Recording 1/2: "), what: "the first recording");
         Assert.False(recordSelected.IsEnabled, "nothing else can be recorded meanwhile");
-        Assert.False(RecordingsTests.ButtonNamed(view, "Record all").IsEnabled);
-        Assert.True(RecordingsTests.ButtonNamed(view, "Cancel").IsEnabled);
+        Assert.False(RecordingsPage.ButtonNamed(view, "Record all").IsEnabled);
+        Assert.True(RecordingsPage.ButtonNamed(view, "Cancel").IsEnabled);
         wood = (TreeViewItem)((TreeViewItem)view.Tree.Items[1]!).Items[1]!;
         string first = view.ActivityText.Split(' ')[2].TrimEnd(':');
         var rows = wood.Items.Cast<TreeViewItem>().ToDictionary(row => RowText(row), row => Glyph(row));
@@ -87,14 +87,14 @@ public sealed class RecordingsScriptTests
         await Task.Delay(400);
         Assert.NotEqual(angle, turn.Angle);
 
-        await RecordingsTests.WaitForAsync(() => view.Recording.IsCompleted, 60000, "the recording to finish");
-        await RecordingsTests.WaitForAsync(() => view.Listing.IsCompleted, what: "the list after it");
+        await Wait.ForAsync(() => view.Recording.IsCompleted, 60000, "the recording to finish");
+        await Wait.ForAsync(() => view.Listing.IsCompleted, what: "the list after it");
 
         Assert.Equal("7 recordings, 2 passed, 0 failed, 5 not run", view.SummaryText);
         Assert.True(File.Exists(Path.Combine(game.Root, "out", "recordings", "tips", "chop-wood.mp4")));
         Assert.True(File.Exists(Path.Combine(game.Root, "out", "recordings", "tips", "fell-tree.mp4")));
-        Assert.True(RecordingsTests.ButtonNamed(view, "Record all").IsEnabled);
-        Assert.False(RecordingsTests.ButtonNamed(view, "Cancel").IsEnabled);
+        Assert.True(RecordingsPage.ButtonNamed(view, "Record all").IsEnabled);
+        Assert.False(RecordingsPage.ButtonNamed(view, "Cancel").IsEnabled);
         Assert.Equal("", view.ActivityText);
         WindowShots.Save(window, "recordings-recorded");
         window.Close();
@@ -105,15 +105,15 @@ public sealed class RecordingsScriptTests
     {
         RequirePwsh();
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.Shown();
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
         var story = (TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!;
         view.Tree.SelectedItem = story.Items.Cast<TreeViewItem>().Single(row => RowText(row) == "broken");
 
-        RecordingsTests.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        RecordingsTests.WaitFor(() => view.Recording.IsCompleted, 60000, "the recording to finish");
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list after it");
+        RecordingsPage.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Wait.For(() => view.Recording.IsCompleted, 60000, "the recording to finish");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list after it");
 
         Assert.Equal("7 recordings, 0 passed, 1 failed, 6 not run", view.SummaryText);
         // The pick stays, and says what went wrong.
@@ -128,29 +128,29 @@ public sealed class RecordingsScriptTests
     {
         RequirePwsh();
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.Shown();
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
         var story = (TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!;
         view.Tree.SelectedItem = story.Items.Cast<TreeViewItem>().Single(row => RowText(row) == "slow");
 
-        RecordingsTests.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        RecordingsPage.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         string pids = Path.Combine(game.Root, "out", "recordings", "slow.pid");
-        RecordingsTests.WaitFor(() => File.Exists(pids) && File.ReadAllText(pids).Trim().Split(' ').Length == 2, 30000, "the script's child");
+        Wait.For(() => File.Exists(pids) && File.ReadAllText(pids).Trim().Split(' ').Length == 2, 30000, "the script's child");
         int[] ids = [.. File.ReadAllText(pids).Trim().Split(' ').Select(int.Parse)];
         Assert.All(ids, id => Assert.False(Process.GetProcessById(id).HasExited));
 
-        RecordingsTests.ButtonNamed(view, "Cancel").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        RecordingsTests.WaitFor(() => view.Recording.IsCompleted, 30000, "the run to end");
+        RecordingsPage.ButtonNamed(view, "Cancel").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Wait.For(() => view.Recording.IsCompleted, 30000, "the run to end");
 
         // Both the script and the process it started are gone.
         foreach (int id in ids)
         {
-            RecordingsTests.WaitFor(() => !IsRunning(id), 10000, $"process {id} to end");
+            Wait.For(() => !IsRunning(id), 10000, $"process {id} to end");
         }
 
-        Assert.True(RecordingsTests.ButtonNamed(view, "Record all").IsEnabled);
-        Assert.False(RecordingsTests.ButtonNamed(view, "Cancel").IsEnabled);
+        Assert.True(RecordingsPage.ButtonNamed(view, "Record all").IsEnabled);
+        Assert.False(RecordingsPage.ButtonNamed(view, "Cancel").IsEnabled);
         window.Close();
     }
 
@@ -165,20 +165,20 @@ public sealed class RecordingsScriptTests
 
         using var game = new RecordingsGame();
         string video = TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "chop-wood.mp4"));
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries([new RecordingEntry("chop-wood", "tip", "woodcutting", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/chop-wood.mp4")]);
         var leaf = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
         view.Tree.SelectedItem = leaf;
-        RecordingsTests.WaitFor(() => view.SeekBar.IsEnabled && view.Player.FramesDisplayed > 2, what: "the video playing");
+        Wait.For(() => view.SeekBar.IsEnabled && view.Player.FramesDisplayed > 2, what: "the video playing");
 
-        RecordingsTests.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        RecordingsTests.WaitFor(() => view.Recording.IsCompleted, 60000, "the recording to finish");
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list after it");
+        RecordingsPage.ButtonNamed(view, "Record selected").RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Wait.For(() => view.Recording.IsCompleted, 60000, "the recording to finish");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list after it");
 
         // The script's copy over the playing file worked, so it had been let go of; and the new one shows.
         Assert.Equal("7 recordings, 1 passed, 0 failed, 6 not run", view.SummaryText);
         Assert.True(File.Exists(video));
-        RecordingsTests.WaitFor(() => view.SeekBar.IsEnabled, what: "the new video");
+        Wait.For(() => view.SeekBar.IsEnabled, what: "the new video");
         window.Close();
     }
 
@@ -187,15 +187,15 @@ public sealed class RecordingsScriptTests
     {
         RequirePwsh();
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
         view.Shown();
-        RecordingsTests.WaitFor(() => view.Listing.IsCompleted, what: "the list");
+        Wait.For(() => view.Listing.IsCompleted, what: "the list");
         Assert.StartsWith("7 recordings, 0 passed", view.SummaryText);
 
         Directory.CreateDirectory(Path.GetDirectoryName(game.ResultsFile)!);
         File.WriteAllText(game.ResultsFile, """{ "fishing": { "status": "passed", "message": "", "finished": "2026-01-02T03:04:05+00:00", "seconds": 4.5, "path": null } }""");
 
-        await RecordingsTests.WaitForAsync(() => view.SummaryText.StartsWith("7 recordings, 1 passed"), 20000, "the watched file to refresh the list");
+        await Wait.ForAsync(() => view.SummaryText.StartsWith("7 recordings, 1 passed"), 20000, "the watched file to refresh the list");
         window.Close();
     }
 
@@ -203,7 +203,7 @@ public sealed class RecordingsScriptTests
     public void ACodeLiteralOfTheIdIsFoundInTheSources()
     {
         using var game = new RecordingsGame();
-        var (window, view) = RecordingsTests.Host(game);
+        var (window, view) = RecordingsPage.Host(game);
 
         var found = view.FindCode("fishing");
         Assert.NotNull(found);
@@ -227,7 +227,7 @@ public sealed class RecordingsScriptTests
         }
     }
 
-    private static string RowText(TreeViewItem row) => RecordingsTests.LabelText(((StackPanel)row.Header!).Children.OfType<TextBlock>().Single());
+    private static string RowText(TreeViewItem row) => RecordingsPage.LabelText(((StackPanel)row.Header!).Children.OfType<TextBlock>().Single());
 
     // The key of the icon a row shows, from the geometry its path has.
     private static string Glyph(TreeViewItem row)

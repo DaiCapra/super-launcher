@@ -484,7 +484,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         Assert.Equal(TextWrapping.Wrap, TextWrappingOf(panel));
         Assert.True(panel.Box.IsReadOnly);
         panel.Box.TextArea.Focus();
-        window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
+        window.KeyPress(Key.A, WindowShots.CommandKey, PhysicalKey.A, "a");
         WindowShots.Settle();
         Assert.Equal("one" + Environment.NewLine + "two", panel.Box.SelectedText.Replace("\n", Environment.NewLine));
         Assert.Equal(Colors.Transparent, ((ISolidColorBrush)panel.Box.TextArea.Caret.CaretBrush!).Color);
