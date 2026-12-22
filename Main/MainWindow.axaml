@@ -253,7 +253,7 @@
                                   ToolTip.Tip="The video's height. The game's picture is scaled to it and keeps its shape; the game still draws at its window's size, so a height above the window's adds no detail." />
                         <TextBlock Grid.Row="1" Text="Frames per second" Classes="FieldLabel" Margin="0,0,10,0" VerticalAlignment="Center" />
                         <ComboBox x:Name="RecordFpsBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  ToolTip.Tip="The video's frame rate. The game is held to it while recording, so play keeps its usual speed." />
+                                  ToolTip.Tip="The video's frame rate. The game keeps its own frame rate while it records." />
                     </Grid>
                     <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,12,0,0"
                                Text="The video carries the game's sound. Changing the size of the game's window ends it. A change here counts from the next recording." />
