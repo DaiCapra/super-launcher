@@ -11,16 +11,24 @@ public static class BuildStamp
     public static string Compute(RepoPaths paths)
     {
         // The two git runs take tens of milliseconds each, so they run side by side.
-        var head = Task.Run(() => paths.Super is { } super ? Git(super, "rev-parse", "HEAD") : "");
+        var head = Task.Run(() => paths.Super is { } super ? CommittedInputs(super) : "");
         // Every untracked file is listed, not just its folder, so each gets its own time. -z ends each entry with a
         // NUL and leaves names as they are, where lines would quote and escape some.
         var status = Task.Run(() => paths.Super is { } engine
-            ? WithFileTimes(engine, Git(engine, "status", "--porcelain", "-z", "--untracked-files=all", "--", "src", "tools"))
+            ? WithFileTimes(engine, Git(engine, ["status", "--porcelain", "-z", "--untracked-files=all", "--", .. EngineInputs]))
             : "");
         var files = paths.ProjectFiles.Where(File.Exists).Select(file => (file, File.GetLastWriteTimeUtc(file).Ticks)).ToList();
         // Not .Result, which would wrap a failure (no git) in an AggregateException.
         return Combine(head.GetAwaiter().GetResult(), status.GetAwaiter().GetResult(), files);
     }
+
+    // What a game's build reads in the Super checkout. A change anywhere else (docs, tests, examples) needs no build.
+    private static readonly string[] EngineInputs =
+        ["src", "tools", "third_party", "Directory.Build.props", "global.json"];
+
+    // The committed hash of each input, a line each. Unlike the commit's own hash, it stays the same when a commit
+    // changes none of them. An input Super doesn't have is left out.
+    internal static string CommittedInputs(string super) => Git(super, ["ls-tree", "HEAD", "--", .. EngineInputs]);
 
     public static string Combine(string head, string status, IEnumerable<(string Path, long Ticks)> files) =>
         string.Join("\n", Lines(head).Concat(Lines(status)).Concat(files.Select(file => $"{file.Path} {file.Ticks}")));

@@ -14,6 +14,9 @@ public sealed class LaunchPlan
 
     public const string CrashDiagnosticLayer = "VK_LAYER_LUNARG_crash_diagnostic";
 
+    // Super builds every shader for the browser as well where naga is installed. A desktop game never reads those.
+    private const string WebShadersProperty = "SuperWebShaders";
+
     private static readonly string[] FastSwitches = ["--no-restore", "--no-dependencies"];
 
     public static LaunchPlan Create(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting = false) =>
@@ -168,6 +171,12 @@ public sealed class LaunchPlan
             environment["CDL_DUMP_SHADERS"] = "on_crash";
         }
 
+        if (settings.Watches)
+        {
+            // dotnet watch builds too, and MSBuild reads environment variables as properties.
+            environment[WebShadersProperty] = "false";
+        }
+
         if (skipCook && paths.Profile.SkipCookProperty is { } property)
         {
             // MSBuild reads environment variables as properties.
@@ -178,7 +187,7 @@ public sealed class LaunchPlan
     }
 
     private static string[] BuildArguments(string folder, string configuration, params string[] switches) =>
-        ["build", folder, "-c", configuration, .. switches, "-nologo", "-v:q"];
+        ["build", folder, "-c", configuration, .. switches, $"-p:{WebShadersProperty}=false", "-nologo", "-v:q"];
 
     // The MSBuild switch for a fast build, if the game has a cook step to skip.
     private static string[] SkipCook(RepoPaths paths) =>

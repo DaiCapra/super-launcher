@@ -116,6 +116,14 @@ public class LaunchPlanTests
     }
 
     [Fact]
+    public void Builds_Leave_Out_The_Browser_Shaders()
+    {
+        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+
+        Assert.All([.. plan.Build, .. plan.Fallback], step => Assert.Contains("-p:SuperWebShaders=false", step.Arguments));
+    }
+
+    [Fact]
     public void Unchanged_Run_Builds_Library_And_Game_Only()
     {
         var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
@@ -199,7 +207,7 @@ public class LaunchPlanTests
         var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(saved: "old"));
 
         var step = Assert.Single(plan.Build);
-        Assert.Equal(["build", Paths.GameFolder, "-c", "Debug", "-nologo", "-v:q"], step.Arguments);
+        Assert.Equal(["build", Paths.GameFolder, "-c", "Debug", "-p:SuperWebShaders=false", "-nologo", "-v:q"], step.Arguments);
         Assert.True(step.WritesStamp);
         Assert.Empty(plan.Fallback);
         Assert.Contains("changed", plan.Summary);
@@ -355,6 +363,7 @@ public class LaunchPlanTests
         Assert.All(plan.Build, step => Assert.Contains(slot.ArtifactsPath, step.Arguments));
         Assert.DoesNotContain("-p:TrainsSkipCook=true", plan.Build[1].Arguments);
         Assert.Equal("true", plan.Game.Environment["TrainsSkipCook"]);
+        Assert.Equal("false", plan.Game.Environment["SuperWebShaders"]);
         Assert.Equal(new[] { "--artifacts-path", slot.ArtifactsPath, "--", "--load" }, plan.Game.Arguments.TakeLast(4));
     }
 

@@ -50,6 +50,31 @@ public class BuildStampTests
     }
 
     [Fact]
+    public void Committed_Inputs_Change_Only_With_What_A_Build_Reads()
+    {
+        using var temp = new TempFolder();
+        BuildStamp.Git(temp.Root, "init", "-q");
+        string first = Commit("src/A.cs", "x");
+        string docs = Commit("docs/a.md", "x");
+        string source = Commit("src/A.cs", "xy");
+        string props = Commit("Directory.Build.props", "<Project />");
+
+        Assert.NotEqual("", first);
+        Assert.Equal(first, docs);
+        Assert.NotEqual(docs, source);
+        Assert.NotEqual(source, props);
+
+        string Commit(string file, string text)
+        {
+            temp.Write(file, text);
+            BuildStamp.Git(temp.Root, "add", ".");
+            BuildStamp.Git(temp.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                "commit", "-q", "-m", file);
+            return BuildStamp.CommittedInputs(temp.Root);
+        }
+    }
+
+    [Fact]
     public void Missing_File_Reads_Empty()
     {
         Assert.Equal("", BuildStamp.Read(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "none.stamp")));
