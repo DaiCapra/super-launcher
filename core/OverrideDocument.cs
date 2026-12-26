@@ -21,13 +21,13 @@ public sealed class OverrideDocument(SettingsDocument overrides, SettingsDocumen
 
     public bool Enabled
     {
-        get => Overrides.Get(EnabledKey) is JsonValue value && value.TryGetValue(out bool enabled) && enabled;
+        get => Overrides.Get(EnabledKey).IsTrue();
         set => Overrides.Set(EnabledKey, JsonValue.Create(value));
     }
 
-    public IReadOnlyList<string> Pinned => [.. PinnedList.Select(Text).OfType<string>()];
+    public IReadOnlyList<string> Pinned => [.. PinnedList.Select(item => item.AsText()).OfType<string>()];
 
-    public bool IsPinned(string path) => PinnedList.Any(item => Text(item) == path);
+    public bool IsPinned(string path) => PinnedList.Any(item => item.AsText() == path);
 
     // The value the game gets: the override's when pinned, truth's otherwise.
     public JsonNode? Get(string path) => IsPinned(path) ? Overrides.Get(path) : Truth.Get(path);
@@ -86,8 +86,6 @@ public sealed class OverrideDocument(SettingsDocument overrides, SettingsDocumen
         return document;
     }
 
-    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-
     private JsonArray PinnedList
     {
         get
@@ -105,7 +103,7 @@ public sealed class OverrideDocument(SettingsDocument overrides, SettingsDocumen
     private void SetPinned(string path, bool pinned)
     {
         var list = PinnedList;
-        var item = list.FirstOrDefault(node => Text(node) == path);
+        var item = list.FirstOrDefault(node => node.AsText() == path);
         if (pinned && item is null)
         {
             list.Add(path);

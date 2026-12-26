@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -12,8 +11,8 @@ namespace Super.Launcher;
 // launcher.json lists its choices), a swatch for a colour, a row of swatches for an array of colours, a row of number
 // boxes for a vector (two to four numbers), JSON text for any other array, and a header that
 // opens and closes for an object, with a checkbox that turns every on/off field under it on or off. Values are read and
-// written through get and set, so a page decides where they go. The editors are in SettingsForm.Editors.cs.
-internal sealed partial class SettingsForm
+// written through get and set, so a page decides where they go. FieldEditors makes the editors.
+internal sealed class SettingsForm
 {
     private const double LabelWidth = 280;
     private const double Indent = 16;
@@ -24,22 +23,18 @@ internal sealed partial class SettingsForm
     private readonly SettingsProfile _profile;
     private readonly Func<string, JsonNode?> _get;
     private readonly Action<string, JsonNode?> _set;
-    private readonly Func<string, bool> _ignored;
     private readonly Control _resources;
     private readonly List<FieldRow> _rows = [];
     private readonly List<GroupRow> _groups = [];
-    private readonly ColorPicker _picker;
-    private string _query = "";
+    private readonly FieldEditors _editors;
 
-    public SettingsForm(SettingsProfile profile, Func<string, JsonNode?> get, Action<string, JsonNode?> set, Func<string, bool> ignored,
-        Control resources)
+    public SettingsForm(SettingsProfile profile, Func<string, JsonNode?> get, Action<string, JsonNode?> set, Control resources)
     {
         _profile = profile;
         _get = get;
         _set = set;
-        _ignored = ignored;
         _resources = resources;
-        _picker = new ColorPicker(resources);
+        _editors = new FieldEditors(profile, get, Commit, resources);
     }
 
     public StackPanel Panel { get; } = new() { Margin = new Thickness(0, 4, 0, 16) };
@@ -47,33 +42,32 @@ internal sealed partial class SettingsForm
     // Open groups by path, kept across rebuilds.
     public HashSet<string> Expanded { get; set; } = [];
 
+    // Paths that get no row, besides the profile's hidden ones.
+    public Func<string, bool> Ignored { get; init; } = _ => false;
+
     // What a field or group does, by path, shown over its path when the pointer rests on its name.
     public Func<string, string?> Tip { get; init; } = _ => null;
 
     // Called for each field row as it's made, to add to it (the overrides page adds a reset button).
-    public Action<FieldRow>? RowAdded { get; set; }
+    public Action<FieldRow>? RowAdded { get; init; }
 
     // Called for each group as it's made, before its fields.
-    public Action<GroupRow>? GroupAdded { get; set; }
+    public Action<GroupRow>? GroupAdded { get; init; }
 
     public IReadOnlyList<FieldRow> Rows => _rows;
 
     public IReadOnlyList<GroupRow> Groups => _groups;
 
-    public ColorPicker Picker => _picker;
+    public ColorPicker Picker => _editors.Picker;
 
-    // Lays out the fields of shape: the file's own structure, so a value the file lacks gets no row.
-    public void Build(JsonObject shape)
+    // Lays out the fields of shape: the file's own structure, so a value the file lacks gets no row. Called once.
+    public void Build(JsonObject shape, string query)
     {
-        Panel.Children.Clear();
-        _rows.Clear();
-        _groups.Clear();
-
         // The picker's popup hangs from the form, so it's in the tree whichever swatch opens it.
-        Panel.Children.Add(_picker.Popup);
+        Panel.Children.Add(Picker.Popup);
         AddFields(Panel, shape, "", 0);
         Refresh();
-        Filter(_query);
+        Filter(query);
     }
 
     // Shows the current values, as after a reset.
@@ -91,32 +85,28 @@ internal sealed partial class SettingsForm
 
     public void Filter(string query)
     {
-        _query = query.Trim().ToLowerInvariant();
-        bool searching = _query != "";
+        query = query.Trim().ToLowerInvariant();
+        bool searching = query != "";
         foreach (var row in _rows)
         {
-            row.Visible = !searching || row.SearchText.Contains(_query);
-            row.Element.IsVisible = row.Visible;
+            row.Element.IsVisible = row.SearchText.Contains(query);
         }
 
-        // Innermost groups first, so an outer group sees whether its inner ones still show.
-        for (int i = _groups.Count - 1; i >= 0; i--)
+        // A group's rows include its inner groups'.
+        foreach (var group in _groups)
         {
-            var group = _groups[i];
-            bool visible = !searching || group.Rows.Any(row => row.Visible);
+            bool visible = !searching || group.Rows.Any(row => row.Element.IsVisible);
             group.Element.IsVisible = visible;
             group.SetOpen(searching ? visible : Expanded.Contains(group.Path));
         }
     }
-
-    private IBrush Brush(string key) => _resources.ThemeBrush(key);
 
     private void AddFields(Panel parent, JsonObject shape, string prefix, int depth)
     {
         foreach (var (key, value) in shape)
         {
             string path = SettingsPath.Join(prefix, key);
-            if (_ignored(path) || _profile.IsHidden(path))
+            if (Ignored(path) || _profile.IsHidden(path))
             {
                 continue;
             }
@@ -139,7 +129,7 @@ internal sealed partial class SettingsForm
 
     private void AddGroup(Panel parent, JsonObject shape, string path, int depth)
     {
-        var chevron = new Avalonia.Controls.Shapes.Path { Width = 16, Height = 16, Stroke = Brush("TextBrush"), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
+        var chevron = new Avalonia.Controls.Shapes.Path { Width = 16, Height = 16, Stroke = _resources.ThemeBrush("TextBrush"), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
             StrokeLineCap = PenLineCap.Round, VerticalAlignment = VerticalAlignment.Center, Stretch = Stretch.None };
         var label = NameLabel(path);
         label.FontWeight = FontWeight.SemiBold;
@@ -154,7 +144,6 @@ internal sealed partial class SettingsForm
         // The fields' columns, so the checkbox stands over theirs.
         var header = Columns(depth);
         header.Background = Brushes.Transparent;
-        header.Cursor = new Cursor(StandardCursorType.Hand);
         header.Margin = new Thickness(0, 4, 0, 4);
         Grid.SetColumn(toggle, 1);
         header.Children.Add(title);
@@ -172,13 +161,8 @@ internal sealed partial class SettingsForm
             children.IsVisible = open;
         });
         _groups.Add(group);
-        header.PointerReleased += (_, e) =>
+        header.WhenClicked(() =>
         {
-            if (e.InitialPressMouseButton != MouseButton.Left)
-            {
-                return;
-            }
-
             bool open = !children.IsVisible;
             if (open)
             {
@@ -190,7 +174,7 @@ internal sealed partial class SettingsForm
             }
 
             group.SetOpen(open);
-        };
+        });
         group.SetOpen(false);
         toggle.Click += (_, _) => SetToggles(group, toggle.IsChecked == true);
         GroupAdded?.Invoke(group);
@@ -203,10 +187,10 @@ internal sealed partial class SettingsForm
         grid.Margin = new Thickness(0, 2, 0, 2);
         var label = NameLabel(path);
         label.Margin = new Thickness(0, 0, 10, 0);
-        label.Foreground = Brush("SecondaryTextBrush");
+        label.Foreground = _resources.ThemeBrush("SecondaryTextBrush");
         var trailing = TrailingPanel();
         var row = new FieldRow(path, grid, label, trailing, $"{label.Text} {path}".ToLowerInvariant());
-        var editor = MakeEditor(row, shape);
+        var editor = _editors.Make(row, shape);
         Grid.SetColumn(editor, 1);
         grid.Children.Add(label);
         grid.Children.Add(editor);
@@ -227,7 +211,7 @@ internal sealed partial class SettingsForm
             var text = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
             text.Inlines!.Add(new Run(tip));
             text.Inlines.Add(new LineBreak());
-            text.Inlines.Add(new Run(path) { Foreground = Brush("SecondaryTextBrush") });
+            text.Inlines.Add(new Run(path) { Foreground = _resources.ThemeBrush("SecondaryTextBrush") });
             ToolTip.SetTip(label, text);
             ToolTip.SetShowDelay(label, 400);
         }
@@ -255,8 +239,6 @@ internal sealed partial class SettingsForm
         return trailing;
     }
 
-    private bool IsOn(string path) => _get(path) is JsonValue value && value.TryGetValue(out bool on) && on;
-
     private void SetToggles(GroupRow group, bool on)
     {
         var toggles = group.Rows.Where(row => row.IsToggle).ToList();
@@ -273,7 +255,7 @@ internal sealed partial class SettingsForm
     {
         foreach (var group in _groups)
         {
-            var on = group.Rows.Where(row => row.IsToggle).Select(row => IsOn(row.Path)).Distinct().ToList();
+            var on = group.Rows.Where(row => row.IsToggle).Select(row => _get(row.Path).IsTrue()).Distinct().ToList();
             group.Toggle.IsVisible = on.Count > 0;
             group.Toggle.IsChecked = on.Count == 1 ? on[0] : null;
         }
@@ -290,18 +272,4 @@ internal sealed partial class SettingsForm
             }
         }
     }
-
-    // Typed text: invalid text marks the box and isn't written.
-    private void Commit(FieldRow row, TextBox box, JsonNode? value, bool allowNull = false)
-    {
-        bool valid = value is not null || allowNull;
-        Mark(box, valid);
-        ToolTip.SetTip(box, valid ? null : "Not a valid value: it isn't saved.");
-        if (valid)
-        {
-            Commit(row, value);
-        }
-    }
-
-    private void Mark(TextBox box, bool valid) => box.MarkValid(valid, Brush("ErrorBrush"));
 }

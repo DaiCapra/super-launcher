@@ -1,9 +1,7 @@
-using System.Diagnostics;
 using System.IO;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 
 namespace Super.Launcher;
 
@@ -22,7 +20,7 @@ public partial class MainWindow
             EndRecording();
         }
 
-        Dispatcher.UIThread.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+        FocusGameSoon();
     }
 
     private void StartRecording()
@@ -43,83 +41,83 @@ public partial class MainWindow
         try
         {
             video = RecordVideo(File.Exists);
-            Directory.CreateDirectory(Path.GetDirectoryName(video)!);
-            Directory.CreateDirectory(Path.GetDirectoryName(_paths.GameRecordFile)!);
-            // The video, its frame rate and its height (0 for the window's): what the game reads.
-            File.WriteAllText(_paths.GameRecordFile, $"{video}\n{(RecordFpsBox.SelectedItem is int rate ? rate : 60)}\n{RecordHeight()}");
+            _recording.Start(video, RecordFrameRate, RecordHeight);
         }
-        catch (Exception exception) when (IsFileError(exception) || exception is ArgumentException or NotSupportedException)
+        catch (Exception exception) when (Failure.IsFile(exception) || Failure.IsPath(exception))
         {
             _log.Add($"Couldn't start recording: {exception.Message}", LogKind.Warning);
             return;
         }
 
-        _recordingVideo = video;
         GameRecordButton.IsChecked = true;
         _recordWatch.Start();
         _log.Add($"Recording {video}", LogKind.Step);
     }
 
-    // Takes the marker away, which the game finishes its video on. Also with no recording on, to clear a marker left behind.
-    private void EndRecording()
+    // Also with no recording on, to clear a marker left behind.
+    private void EndRecording(bool byGame = false)
     {
+        string? video = _recording.Video;
         _recordWatch.Stop();
         GameRecordButton.IsChecked = false;
         try
         {
-            File.Delete(_paths.GameRecordFile);
+            _recording.End();
         }
-        catch (DirectoryNotFoundException)
-        {
-            // The folder is made by the first save: no folder, no marker.
-        }
-        catch (Exception exception) when (IsFileError(exception))
+        catch (Exception exception) when (Failure.IsFile(exception))
         {
             _log.Add($"Couldn't stop recording: {exception.Message}", LogKind.Warning);
         }
 
-        if (_recordingVideo is { } video)
+        if (byGame)
         {
-            _recordingVideo = null;
+            _log.Add($"The game ended the recording, as it does when its window changes size: {video}", LogKind.Warning);
+        }
+        else if (video is not null)
+        {
             _log.Add($"Recorded {video}", LogKind.Success);
         }
     }
 
-    // The game deletes the marker when its video ends by itself, as it does when the game's window changes size.
     private void WatchRecording()
     {
-        if (_recordingVideo is { } video && !File.Exists(_paths.GameRecordFile))
+        if (_recording.EndedByGame)
         {
-            _recordingVideo = null;
-            EndRecording();
-            _log.Add($"The game ended the recording, as it does when its window changes size: {video}", LogKind.Warning);
+            EndRecording(byGame: true);
         }
     }
 
-    // The marker's companion, which a launcher that was killed mid-recording leaves behind.
-    private void DeleteOpenMarker()
-    {
-        TryDelete(_paths.GameRecordFile + ".open");
-    }
+    // What the Recorder tab's fields say.
+    private string RecordFolder() => RecorderOutput.Folder(RecordFolderBox.Text ?? "", _paths.Root, _paths.GameRecordFolder!);
 
-    // Waits for a game that was told to stop recording to finish its video: killed before, it would leave a broken
-    // file. The game keeps a second file beside the marker for as long as it has a video open.
-    private async Task VideoSavedAsync(RunningProcess game)
-    {
-        string open = _paths.GameRecordFile + ".open";
-        var limit = Stopwatch.StartNew();
-        while (File.Exists(open) && !game.HasExited && limit.Elapsed < TimeSpan.FromSeconds(15))
-        {
-            await Task.Delay(50);
-        }
-    }
+    private int RecordFrameRate => RecordFpsBox.SelectedItem is int rate ? rate : 60;
 
-    // The video a recording started now would be saved as, from the Recorder tab.
+    private int RecordHeight => RecordHeightBox.SelectedIndex is >= 0 and var index ? RecorderOutput.Heights[index] : 0;
+
+    // The video a recording started now would be saved as.
     private string RecordVideo(Func<string, bool> exists) => RecorderOutput.File(
-        RecorderOutput.Folder(RecordFolderBox.Text ?? "", _paths.Root, _paths.GameRecordFolder!),
-        RecorderOutput.Name(RecordNameBox.Text ?? "", _paths.Profile.Name, DateTime.Now), exists);
+        RecordFolder(), RecorderOutput.Name(RecordNameBox.Text ?? "", _paths.Profile.Name, DateTime.Now), exists);
 
-    private int RecordHeight() => RecordHeightBox.SelectedIndex is >= 0 and var index ? RecorderOutput.Heights[index] : 0;
+    private void ShowRecorder(LaunchSettings settings)
+    {
+        _showingRecorder = true;
+        RecordFolderBox.Text = settings.RecordFolder;
+        RecordNameBox.Text = settings.RecordFileName;
+        RecordHeightBox.ItemsSource = RecorderOutput.Heights.Select(RecorderOutput.HeightName).ToArray();
+        RecordHeightBox.SelectedIndex = Array.IndexOf(RecorderOutput.Heights, RecorderOutput.Height(settings.RecordHeight));
+        RecordFpsBox.ItemsSource = RecorderOutput.FrameRates;
+        RecordFpsBox.SelectedItem = RecorderOutput.FrameRate(settings.RecordFramesPerSecond);
+        _showingRecorder = false;
+        ShowRecordPreview();
+    }
+
+    private void ReadRecorder(LaunchSettings settings)
+    {
+        settings.RecordFolder = (RecordFolderBox.Text ?? "").Trim();
+        settings.RecordFileName = (RecordNameBox.Text ?? "").Trim();
+        settings.RecordFramesPerSecond = RecordFrameRate;
+        settings.RecordHeight = RecordHeight;
+    }
 
     internal void ShowRecordPreview()
     {
@@ -133,7 +131,7 @@ public partial class MainWindow
             RecordPreview.Foreground = this.ThemeBrush("SecondaryTextBrush");
             RecordPreview.Text = RecordVideo(_ => false);
         }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        catch (Exception exception) when (Failure.IsPath(exception) || exception is IOException)
         {
             RecordPreview.Foreground = this.ThemeBrush("ErrorBrush");
             RecordPreview.Text = $"That folder can't be used: {exception.Message}";
@@ -142,7 +140,7 @@ public partial class MainWindow
 
     private void OnRecorderEdited(object? sender, TextChangedEventArgs e)
     {
-        if (!_showingRecorder && RecordPreview is not null)
+        if (!_showingRecorder)
         {
             ShowRecordPreview();
         }
@@ -168,7 +166,7 @@ public partial class MainWindow
                 options.SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(current);
             }
         }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        catch (Exception exception) when (Failure.IsPath(exception) || exception is IOException)
         {
             // What is typed isn't a folder: the dialog opens where the system puts it.
         }
@@ -187,15 +185,11 @@ public partial class MainWindow
     {
         try
         {
-            string folder = RecordFolder();
-            Directory.CreateDirectory(folder);
-            Platform.OpenFolder(folder);
+            OpenFolder(RecordFolder());
         }
-        catch (Exception exception) when (IsRunError(exception) || exception is ArgumentException or NotSupportedException)
+        catch (Exception exception) when (Failure.IsRun(exception) || Failure.IsPath(exception))
         {
             _log.Add($"The folder didn't open: {exception.Message}", LogKind.Warning);
         }
     }
-
-    private string RecordFolder() => RecorderOutput.Folder(RecordFolderBox.Text ?? "", _paths.Root, _paths.GameRecordFolder!);
 }

@@ -23,4 +23,8 @@ internal static class TestGame
         repo.Write(GameProfile.FileName, launcherJson);
         return GameProfile.Load(repo.Root);
     }
+
+    // Loads a launcher.json that has what every game needs, and these entries.
+    public static GameProfile LoadWith(string entries) =>
+        Load($$"""{ "name": "Trains", "gameProject": "src/Trains.Super.csproj", {{entries}} }""");
 }

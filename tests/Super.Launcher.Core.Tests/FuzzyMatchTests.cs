@@ -1,5 +1,3 @@
-using Xunit;
-
 namespace Super.Launcher.Tests;
 
 public class FuzzyMatchTests
@@ -34,30 +32,15 @@ public class FuzzyMatchTests
         Assert.NotNull(FuzzyMatch.Find("DIG", "dig-fight"));
     }
 
-    [Fact]
-    public void A_Prefix_Scores_Above_A_Scattered_Match()
+    [Theory]
+    // A prefix above a scattered match.
+    [InlineData("dig", "dig-fight", "good-ice-gate")]
+    // The start of each word above a run inside one.
+    [InlineData("df", "dig-fight", "undefined")]
+    // Characters next to each other above the same ones apart.
+    [InlineData("fish", "fishing", "fxixsxhx")]
+    public void The_Better_Match_Scores_Higher(string query, string better, string worse)
     {
-        var prefix = FuzzyMatch.Find("dig", "dig-fight")!;
-        var scattered = FuzzyMatch.Find("dig", "good-ice-gate")!;
-
-        Assert.True(prefix.Score > scattered.Score);
-    }
-
-    [Fact]
-    public void Starting_Each_Word_Scores_Above_A_Run_Inside_One()
-    {
-        var words = FuzzyMatch.Find("df", "dig-fight")!;
-        var inside = FuzzyMatch.Find("df", "undefined")!;
-
-        Assert.True(words.Score > inside.Score);
-    }
-
-    [Fact]
-    public void Characters_Next_To_Each_Other_Score_Above_The_Same_Apart()
-    {
-        var together = FuzzyMatch.Find("fish", "fishing")!;
-        var apart = FuzzyMatch.Find("fish", "fxixsxhx")!;
-
-        Assert.True(together.Score > apart.Score);
+        Assert.True(FuzzyMatch.Find(query, better)!.Score > FuzzyMatch.Find(query, worse)!.Score);
     }
 }

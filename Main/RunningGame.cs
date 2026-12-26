@@ -4,6 +4,8 @@ namespace Super.Launcher;
 // game replaces it whole, so none of these facts is left over from the one before.
 internal sealed class RunningGame(RunningProcess process, string statusFile, string saveFolder, bool watches, bool inRestartSlot)
 {
+    private TaskCompletionSource<bool>? _save;
+
     public RunningProcess Process { get; } = process;
 
     // The launcher writes a restart's progress here, and the game reads it.
@@ -21,4 +23,14 @@ internal sealed class RunningGame(RunningProcess process, string statusFile, str
     public bool WindowShown { get; set; }
 
     public bool HasExited => Process.HasExited;
+
+    // Whether the game saved, once EndSave says. Called before a restart asks it to save.
+    public Task<bool> ExpectSave()
+    {
+        _save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _save.Task;
+    }
+
+    // The game told how its save went, or never will: it exited, or Stop was pressed. Does nothing when none is awaited.
+    public void EndSave(bool saved) => _save?.TrySetResult(saved);
 }

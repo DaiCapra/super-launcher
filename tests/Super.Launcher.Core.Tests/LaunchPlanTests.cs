@@ -13,12 +13,16 @@ public class LaunchPlanTests
         LibraryProjects = ["src/EventBus/EventBus.csproj", "src/Erdenstone.Core/Erdenstone.Core.csproj", "src/Artmann.Terminal/Artmann.Terminal.csproj"],
     });
 
-    private static LaunchState State(string saved = "stamp", string savedRestore = "stamp", bool cooked = true) =>
-        new("stamp", saved, savedRestore, cooked ? null : "no content.dev.json");
+    // The plan for Trains with nothing changed since its last build, but for what a test gives.
+    private static LaunchPlan Plan(LaunchSettings? settings = null, LaunchState? state = null, RepoPaths? paths = null, bool restarting = false) =>
+        LaunchPlan.Create(settings ?? new LaunchSettings(), paths ?? Paths, state ?? State(), restarting);
+
+    private static LaunchState State(string saved = "stamp", string savedRestore = "stamp", bool cooked = true, SourceState? sources = null) =>
+        new("stamp", saved, savedRestore, cooked ? null : "no content.dev.json", sources);
 
     // Trains' one library and the game.
     private static SourceState Sources(string library, string game, string savedLibrary, string savedGame) =>
-        new SourceState([new LibrarySource(Paths.LibraryFolders[0], Paths.SourcesStampFile("library", "Debug"), library, savedLibrary)], game, savedGame);
+        new([new LibrarySource(Paths.LibraryFolders[0], Paths.SourcesStampFile("library", "Debug"), library, savedLibrary)], game, savedGame);
 
     // Erdenstone's libraries in order, each as (now, saved), and the game.
     private static SourceState Libraries(string game, string savedGame, params (string Now, string Saved)[] libraries) =>
@@ -31,33 +35,62 @@ public class LaunchPlanTests
     [Fact]
     public void Only_Changed_Libraries_Build()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Erdenstone, State() with
-        {
-            Sources = Libraries("g2", "g", ("e", "e"), ("s2", "s"), ("t", "t")),
-        });
+        var plan = Plan(state: State(sources: Libraries("g2", "g", ("e", "e"), ("s2", "s"), ("t", "t"))), paths: Erdenstone);
 
-        Assert.Equal(["Build Erdenstone.Core", "Build game"], plan.Build.Select(step => step.Label));
-        Assert.Equal(Erdenstone.LibraryFolders[1], plan.Build[0].Arguments[1]);
+        var step = Assert.Single(plan.Build);
+        Assert.Equal("Build Erdenstone.Core and game", step.Label);
+        string project = FastBuildProject(step, Erdenstone);
+        Assert.Contains("Erdenstone.Core.csproj", project);
+        Assert.DoesNotContain("EventBus.csproj", project);
+        Assert.True(project.IndexOf("Erdenstone.Core.csproj", StringComparison.Ordinal) < project.IndexOf("Erdenstone.csproj", StringComparison.Ordinal));
     }
 
     [Fact]
     public void Several_Libraries_Are_Labeled_By_Project()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Erdenstone, State() with
-        {
-            Sources = Libraries("g2", "g", ("e2", "e"), ("s2", "s"), ("t2", "t")),
-        });
+        var plan = Plan(state: State(sources: Libraries("g2", "g", ("e2", "e"), ("s2", "s"), ("t2", "t"))), paths: Erdenstone);
 
-        Assert.Equal(["Build EventBus", "Build Erdenstone.Core", "Build Artmann.Terminal", "Build game"], plan.Build.Select(step => step.Label));
+        Assert.Equal("Build EventBus, Erdenstone.Core, Artmann.Terminal and game", Assert.Single(plan.Build).Label);
+    }
+
+    [Fact]
+    public void A_Fast_Build_Writes_The_Stamp_Of_Each_Project_It_Builds()
+    {
+        var plan = Plan(state: State(sources: Libraries("g2", "g", ("e", "e"), ("s2", "s"), ("t2", "t"))), paths: Erdenstone);
+
+        var stamps = Assert.Single(plan.Build).SourceStamps!;
+        Assert.Equal(3, stamps.Count);
+        Assert.Equal("s2", stamps[Erdenstone.LibraryStampFile("src/Erdenstone.Core/Erdenstone.Core.csproj", "Debug")]);
+        Assert.Equal("g2", stamps[Erdenstone.GameStampFile("Debug")]);
+    }
+
+    [Fact]
+    public void Builds_Use_The_Build_Server()
+    {
+        Assert.All([.. Plan().Build, .. Plan().Fallback], step => Assert.Equal("1", step.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]));
+    }
+
+    [Fact]
+    public void The_Game_Runs_Above_Normal_Priority_And_Builds_Do_Not()
+    {
+        var plan = Plan();
+
+        Assert.True(plan.Game.Raised);
+        Assert.All(plan.Build, step => Assert.False(step.Raised));
+    }
+
+    // The text of the project a fast build step runs, which the step writes before it starts.
+    private static string FastBuildProject(Command step, RepoPaths paths)
+    {
+        string file = paths.FastBuildProject("Debug");
+        Assert.Equal(file, step.Arguments[1]);
+        return step.Files![file];
     }
 
     [Fact]
     public void Full_Build_Writes_Every_Library_Stamp()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { ForceFullBuild = true }, Erdenstone, State() with
-        {
-            Sources = Libraries("g", "g", ("e", "e"), ("s", "s"), ("t", "t")),
-        });
+        var plan = Plan(new() { ForceFullBuild = true }, State(sources: Libraries("g", "g", ("e", "e"), ("s", "s"), ("t", "t"))), paths: Erdenstone);
 
         var step = Assert.Single(plan.Build);
         Assert.Equal("Full build", step.Label);
@@ -70,12 +103,7 @@ public class LaunchPlanTests
     [Fact]
     public void Editing_First_Library_Changes_Later_Stamps()
     {
-        using var repo = NewRepo();
-        var paths = RepoAt(repo.Root);
-        var before = LaunchPlan.Sources(paths, "Debug");
-
-        repo.Write(Path.Combine("libs", "A", "file.cs"), "changed");
-        var after = LaunchPlan.Sources(paths, "Debug");
+        var (before, after) = SourcesAroundEditOf("libs/A/file.cs");
 
         Assert.NotEqual(before.Libraries[0].Now, after.Libraries[0].Now);
         Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
@@ -85,40 +113,59 @@ public class LaunchPlanTests
     [Fact]
     public void Editing_Last_Library_Keeps_Earlier_Stamps()
     {
-        using var repo = NewRepo();
-        var paths = RepoAt(repo.Root);
-        var before = LaunchPlan.Sources(paths, "Debug");
-
-        repo.Write(Path.Combine("libs", "B", "file.cs"), "changed");
-        var after = LaunchPlan.Sources(paths, "Debug");
+        var (before, after) = SourcesAroundEditOf("libs/B/file.cs");
 
         Assert.Equal(before.Libraries[0].Now, after.Libraries[0].Now);
         Assert.NotEqual(before.Libraries[1].Now, after.Libraries[1].Now);
     }
 
-    private static RepoPaths RepoAt(string root) => new(root, new GameProfile
+    // The sources of a repo with a game and two libraries, each holding one file, before and after one of those changes.
+    private static (SourceState Before, SourceState After) SourcesAroundEditOf(string file)
     {
-        Name = "Test",
-        GameProject = "src/Game/Game.csproj",
-        LibraryProjects = ["libs/A/A.csproj", "libs/B/B.csproj"],
-    });
-
-    // A repo with a game folder and two library folders, each holding one file.
-    private static TempFolder NewRepo()
-    {
-        var repo = new TempFolder();
+        using var repo = new TempFolder();
         foreach (string folder in new[] { "src/Game", "libs/A", "libs/B" })
         {
-            repo.Write(Path.Combine(folder, "file.cs"), "x");
+            repo.Write($"{folder}/file.cs", "x");
         }
 
-        return repo;
+        var paths = new RepoPaths(repo.Root, new GameProfile
+        {
+            Name = "Test",
+            GameProject = "src/Game/Game.csproj",
+            LibraryProjects = ["libs/A/A.csproj", "libs/B/B.csproj"],
+        });
+        var before = LaunchPlan.Sources(paths, "Debug");
+        repo.Write(file, "changed");
+        return (before, LaunchPlan.Sources(paths, "Debug"));
+    }
+
+    [Fact]
+    public void Excluded_Source_Folders_Do_Not_Change_The_Stamps()
+    {
+        using var repo = new TempFolder();
+        repo.Write("src/Game/file.cs", "x");
+        repo.Write("assets/sprite.png", "x");
+        var paths = new RepoPaths(repo.Root, new GameProfile
+        {
+            Name = "Test",
+            GameProject = "src/Game/Game.csproj",
+            SourceFolders = ["assets"],
+            SourceExcludes = ["assets/downloads"],
+        });
+        var before = LaunchPlan.Sources(paths, "Debug");
+        repo.Write("assets/downloads/pack.zip", "x");
+
+        Assert.Equal(before.Game, LaunchPlan.Sources(paths, "Debug").Game);
+
+        repo.Write("assets/other.png", "x");
+
+        Assert.NotEqual(before.Game, LaunchPlan.Sources(paths, "Debug").Game);
     }
 
     [Fact]
     public void Builds_Leave_Out_The_Browser_Shaders()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
         Assert.All([.. plan.Build, .. plan.Fallback], step => Assert.Contains("-p:SuperWebShaders=false", step.Arguments));
     }
@@ -126,12 +173,16 @@ public class LaunchPlanTests
     [Fact]
     public void Unchanged_Run_Builds_Library_And_Game_Only()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
-        Assert.Equal(["Build library", "Build game"], plan.Build.Select(step => step.Label));
-        Assert.All(plan.Build, step => Assert.Contains("--no-dependencies", step.Arguments));
-        Assert.All(plan.Build, step => Assert.Contains("--no-restore", step.Arguments));
-        Assert.Contains("-p:TrainsSkipCook=true", plan.Build[1].Arguments);
+        var step = Assert.Single(plan.Build);
+        Assert.Equal("Build library and game", step.Label);
+        Assert.Equal(
+            ["msbuild", Paths.FastBuildProject("Debug"), "-p:Configuration=Debug", "-p:BuildProjectReferences=false", "-p:SuperWebShaders=false", "-m:1", "-nologo", "-v:q"],
+            step.Arguments);
+        string[] lines = FastBuildProject(step, Paths).Split('\n');
+        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("engine/Trains.Engine.csproj")}\" Targets=\"Build\" />", lines[2]);
+        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("src/Trains.Super.csproj")}\" Targets=\"Build\" Properties=\"TrainsSkipCook=true\" />", lines[3]);
         Assert.Single(plan.Fallback);
         Assert.True(plan.Fallback[0].WritesStamp);
     }
@@ -139,7 +190,7 @@ public class LaunchPlanTests
     [Fact]
     public void Unchanged_Sources_Skip_Both_Steps()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State() with { Sources = Sources("e", "g", "e", "g") });
+        var plan = Plan(state: State(sources: Sources("e", "g", "e", "g")));
 
         Assert.Empty(plan.Build);
         Assert.Contains("up to date", plan.Summary);
@@ -148,7 +199,7 @@ public class LaunchPlanTests
     [Fact]
     public void Changed_Game_Skips_Library()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State() with { Sources = Sources("e", "g2", "e", "g") });
+        var plan = Plan(state: State(sources: Sources("e", "g2", "e", "g")));
 
         var step = Assert.Single(plan.Build);
         Assert.Equal("Build game", step.Label);
@@ -158,23 +209,34 @@ public class LaunchPlanTests
     [Fact]
     public void Changed_Library_Builds_Both()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State() with { Sources = Sources("e2", "g2", "e", "g") });
+        var plan = Plan(state: State(sources: Sources("e2", "g2", "e", "g")));
 
-        Assert.Equal(["Build library", "Build game"], plan.Build.Select(step => step.Label));
+        Assert.Equal("Build library and game", Assert.Single(plan.Build).Label);
+    }
+
+    [Fact]
+    public void A_Fast_Build_In_The_Restart_Slot_Builds_There()
+    {
+        var slot = Paths with { RestartSlot = true };
+
+        var step = Assert.Single(Plan(paths: slot).Build);
+
+        Assert.Equal(slot.FastBuildProject("Debug"), step.Arguments[1]);
+        Assert.Equal($"-p:ArtifactsPath={slot.ArtifactsPath}", step.Arguments[^1]);
     }
 
     [Fact]
     public void No_Saved_Sources_Builds_Both()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State() with { Sources = Sources("", "", "", "") });
+        var plan = Plan(state: State(sources: Sources("", "", "", "")));
 
-        Assert.Equal(2, plan.Build.Count);
+        Assert.Equal(2, Assert.Single(plan.Build).SourceStamps!.Count);
     }
 
     [Fact]
     public void Full_Build_Ignores_Sources()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(saved: "old") with { Sources = Sources("e", "g", "e", "g") });
+        var plan = Plan(state: State(saved: "old", sources: Sources("e", "g", "e", "g")));
 
         var step = Assert.Single(plan.Build);
         Assert.Equal("Full build", step.Label);
@@ -184,9 +246,9 @@ public class LaunchPlanTests
     [Fact]
     public void Fast_Build_Off_Always_Builds_Everything()
     {
-        var paths = TestGame.Paths with { Profile = new GameProfile { Name = "X", GameProject = "src/X.csproj", FastBuild = false } };
+        var paths = Paths with { Profile = new GameProfile { Name = "X", GameProject = "src/X.csproj", FastBuild = false } };
 
-        var plan = LaunchPlan.Create(new LaunchSettings(), paths, State() with { Sources = Sources("e", "g", "e", "g") });
+        var plan = Plan(state: State(sources: Sources("e", "g", "e", "g")), paths: paths);
 
         var step = Assert.Single(plan.Build);
         Assert.Equal("Full build", step.Label);
@@ -196,7 +258,7 @@ public class LaunchPlanTests
     [Fact]
     public void Fast_Build_Is_Quiet()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
         Assert.All(plan.Build, step => Assert.True(step.Quiet));
     }
@@ -204,7 +266,7 @@ public class LaunchPlanTests
     [Fact]
     public void Changed_Stamp_Builds_Everything()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(saved: "old"));
+        var plan = Plan(state: State(saved: "old"));
 
         var step = Assert.Single(plan.Build);
         Assert.Equal(["build", Paths.GameFolder, "-c", "Debug", "-p:SuperWebShaders=false", "-nologo", "-v:q"], step.Arguments);
@@ -216,7 +278,7 @@ public class LaunchPlanTests
     [Fact]
     public void First_Run_Builds_Everything()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(saved: ""));
+        var plan = Plan(state: State(saved: ""));
 
         Assert.Contains("first run", plan.Summary);
         Assert.Empty(plan.Fallback);
@@ -225,7 +287,7 @@ public class LaunchPlanTests
     [Fact]
     public void Missing_Content_Builds_Everything()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State(cooked: false));
+        var plan = Plan(state: State(cooked: false));
 
         Assert.Contains("no cooked content: no content.dev.json", plan.Summary);
     }
@@ -233,7 +295,7 @@ public class LaunchPlanTests
     [Fact]
     public void Forced_Full_Build_Ignores_Stamp()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { ForceFullBuild = true }, Paths, State());
+        var plan = Plan(new() { ForceFullBuild = true });
 
         Assert.Single(plan.Build);
         Assert.Empty(plan.Fallback);
@@ -242,9 +304,10 @@ public class LaunchPlanTests
     [Fact]
     public void Release_Builds_And_Runs_Release()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Release = true }, Paths, State());
+        var plan = Plan(new() { Release = true });
 
-        Assert.All(plan.Build, step => Assert.Contains("Release", step.Arguments));
+        Assert.All(plan.Build, step => Assert.Contains("-p:Configuration=Release", step.Arguments));
+        Assert.All(plan.Fallback, step => Assert.Contains("Release", step.Arguments));
         Assert.Equal(Paths.GameExe("Release"), plan.Game.FileName);
         Assert.Equal(Paths.BuildStampFile("Release"), plan.StampFile);
         Assert.NotEqual(Paths.BuildStampFile("Debug"), plan.StampFile);
@@ -253,7 +316,7 @@ public class LaunchPlanTests
     [Fact]
     public void Run_Starts_The_Exe_With_Tiered_Jit()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
         Assert.Equal(Paths.GameExe("Debug"), plan.Game.FileName);
         Assert.Equal("1", plan.Game.Environment["DOTNET_TieredCompilation"]);
@@ -262,7 +325,7 @@ public class LaunchPlanTests
     [Fact]
     public void The_Game_Is_Told_The_Repos_Root()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
         Assert.Equal(Paths.Root, plan.Game.Environment["TRAINS_SOURCE"]);
     }
@@ -270,7 +333,7 @@ public class LaunchPlanTests
     [Fact]
     public void Tiered_Jit_Off_Leaves_Environment_Alone()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { TieredJit = false }, Paths, State());
+        var plan = Plan(new() { TieredJit = false });
 
         Assert.False(plan.Game.Environment.ContainsKey("DOTNET_TieredCompilation"));
     }
@@ -278,7 +341,7 @@ public class LaunchPlanTests
     [Fact]
     public void Gpu_Crash_Dumps_Load_The_Layer()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { GpuCrashDumps = true }, Paths, State());
+        var plan = Plan(new() { GpuCrashDumps = true });
 
         Assert.Equal(LaunchPlan.CrashDiagnosticLayer, plan.Game.Environment["VK_INSTANCE_LAYERS"]);
         Assert.Equal(Path.Combine(Paths.Root, "logs", "gpu"), plan.Game.Environment["CDL_OUTPUT_PATH"]);
@@ -287,7 +350,7 @@ public class LaunchPlanTests
     [Fact]
     public void Gpu_Crash_Dumps_Off_Leaves_Environment_Alone()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings(), Paths, State());
+        var plan = Plan();
 
         Assert.False(plan.Game.Environment.ContainsKey("VK_INSTANCE_LAYERS"));
     }
@@ -295,7 +358,7 @@ public class LaunchPlanTests
     [Fact]
     public void Hot_Reload_Skips_Restore_When_Unchanged()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Mode = LaunchMode.HotReload }, Paths, State());
+        var plan = Plan(new() { Mode = LaunchMode.HotReload });
 
         Assert.Empty(plan.Build);
         Assert.Equal("dotnet", plan.Game.FileName);
@@ -306,7 +369,7 @@ public class LaunchPlanTests
     [Fact]
     public void Hot_Reload_Restores_When_Changed()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Mode = LaunchMode.HotReload }, Paths, State(savedRestore: "old"));
+        var plan = Plan(new() { Mode = LaunchMode.HotReload }, State(savedRestore: "old"));
 
         var step = Assert.Single(plan.Build);
         Assert.Equal("restore", step.Arguments[0]);
@@ -317,7 +380,7 @@ public class LaunchPlanTests
     [Fact]
     public void Hot_Reload_Cooks_When_Nothing_Is_Cooked()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Mode = LaunchMode.HotReload }, Paths, State(cooked: false));
+        var plan = Plan(new() { Mode = LaunchMode.HotReload }, State(cooked: false));
 
         Assert.Empty(plan.Build);
         Assert.False(plan.Game.Environment.ContainsKey("TrainsSkipCook"));
@@ -326,7 +389,7 @@ public class LaunchPlanTests
     [Fact]
     public void Load_Save_Passes_Load_After_The_Separator()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Mode = LaunchMode.LoadSave }, Paths, State());
+        var plan = Plan(new() { Mode = LaunchMode.LoadSave });
 
         var arguments = plan.Game.Arguments.ToList();
         Assert.True(arguments.IndexOf("--load") > arguments.IndexOf("--"));
@@ -335,7 +398,7 @@ public class LaunchPlanTests
     [Fact]
     public void Hot_Reload_Ignores_Release()
     {
-        var plan = LaunchPlan.Create(new LaunchSettings { Mode = LaunchMode.HotReload, Release = true }, Paths, State());
+        var plan = Plan(new() { Mode = LaunchMode.HotReload, Release = true });
 
         Assert.DoesNotContain("Release", plan.Game.Arguments);
     }
@@ -344,7 +407,7 @@ public class LaunchPlanTests
     public void Restart_Slot_Isolates_Build_And_Reuses_Saves()
     {
         var slot = Paths with { RestartSlot = true };
-        var plan = LaunchPlan.Create(new LaunchSettings(), slot, State(saved: ""), restarting: true);
+        var plan = Plan(state: State(saved: ""), paths: slot, restarting: true);
 
         Assert.Equal(new[] { "--artifacts-path", slot.ArtifactsPath }, Assert.Single(plan.Build).Arguments.TakeLast(2));
         Assert.Equal(P(@"C:\repo\trains\src\bin\restart\bin\Trains.Super\debug\Trains.Super") + Platform.ExecutableSuffix, plan.Game.FileName);
@@ -356,8 +419,7 @@ public class LaunchPlanTests
     public void Watched_Restart_Builds_Before_Starting_Watch()
     {
         var slot = Paths with { RestartSlot = true };
-        var settings = new LaunchSettings { Mode = LaunchMode.LoadSave };
-        var plan = LaunchPlan.Create(settings, slot, State(savedRestore: "", cooked: false), restarting: true);
+        var plan = Plan(new() { Mode = LaunchMode.LoadSave }, State(savedRestore: "", cooked: false), paths: slot, restarting: true);
 
         Assert.Equal(["restore", "build"], plan.Build.Select(step => step.Arguments[0]));
         Assert.All(plan.Build, step => Assert.Contains(slot.ArtifactsPath, step.Arguments));
@@ -370,12 +432,12 @@ public class LaunchPlanTests
     [Fact]
     public void Publish_Is_Self_Contained_Release()
     {
-        var plan = PublishPlan.Create(Paths, new DateTime(2026, 11, 27), "abc1234");
+        var plan = PublishPlan.Create(Paths);
 
         Assert.Equal(
-            ["publish", Paths.GameFolder, "-c", "Release", "-r", Platform.PublishRuntimeId, "--self-contained", "-o", Paths.PublishFolder, "-nologo", "-v:q"],
+            ["publish", Paths.GameFolder, "-c", "Release", "-r", Platform.PublishRuntimeId, "--self-contained", "--artifacts-path", Paths.PublishArtifacts, "-o", Paths.PublishFolder, "-nologo", "-v:q"],
             plan.Publish.Arguments);
-        Assert.EndsWith(P(@"dist\Trains-2026-11-27-abc1234.zip"), plan.ZipPath);
         Assert.Contains("--screenshot", plan.SmokeTest.Arguments);
+        Assert.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), plan.SmokeTest.Arguments[^1]);
     }
 }

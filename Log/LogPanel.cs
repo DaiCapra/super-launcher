@@ -22,18 +22,9 @@ internal sealed class LogPanel : Grid
         RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         RowDefinitions.Add(new RowDefinition(GridLength.Star));
 
-        InfoFilter = Filter("InfoIcon", "Info lines", null, out var infoCount);
-        WarningsFilter = Filter("WarningIcon", "Warnings", "WarningBrush", out var warningsCount);
-        ErrorsFilter = Filter("ErrorIcon", "Errors", "ErrorBrush", out var errorsCount);
-        InfoCount = infoCount;
-        WarningsCount = warningsCount;
-        ErrorsCount = errorsCount;
+        Filters = [InfoFilter, WarningsFilter, ErrorsFilter];
         var filters = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var filter in new[] { InfoFilter, WarningsFilter, ErrorsFilter })
-        {
-            filters.Children.Add(filter);
-        }
-
+        filters.Children.AddRange(Filters);
         var bar = new Border { Child = filters, Padding = new Thickness(10, 8) };
         bar.Bind(Border.BorderBrushProperty, bar.GetResourceObservable("PanelBorderBrush"));
         bar.BorderThickness = new Thickness(0, 1, 0, 0);
@@ -69,7 +60,7 @@ internal sealed class LogPanel : Grid
         Box.TextArea.Options.HighlightCurrentLine = false;
         Box.TextArea.Options.EnableHyperlinks = false;
         Box.TextArea.Options.EnableEmailHyperlinks = false;
-        Box.TextArea.TextView.VisualLinesChanged += OnLinesLaidOut;
+        Box.TextArea.TextView.VisualLinesChanged += (_, _) => KeepAtEnd();
         Box.AddHandler(ScrollViewer.ScrollChangedEvent, (_, _) => KeepAtEnd());
         Box.AddHandler(PointerWheelChangedEvent, (_, e) =>
         {
@@ -97,40 +88,50 @@ internal sealed class LogPanel : Grid
         Log = new LauncherLog(this);
     }
 
-    public ToggleButton InfoFilter { get; }
+    public LogFilter InfoFilter { get; } = new("InfoIcon", "Info lines");
 
-    public ToggleButton WarningsFilter { get; }
+    public LogFilter WarningsFilter { get; } = new("WarningIcon", "Warnings", "WarningBrush");
 
-    public ToggleButton ErrorsFilter { get; }
+    public LogFilter ErrorsFilter { get; } = new("ErrorIcon", "Errors", "ErrorBrush");
 
-    public TextBlock InfoCount { get; }
+    public IReadOnlyList<LogFilter> Filters { get; }
 
-    public TextBlock WarningsCount { get; }
+    public TextBlock InfoCount => InfoFilter.Count;
 
-    public TextBlock ErrorsCount { get; }
+    public TextBlock WarningsCount => WarningsFilter.Count;
+
+    public TextBlock ErrorsCount => ErrorsFilter.Count;
 
     // What the filters say the log shows. The Play tab saves them.
     public bool ShowInfo
     {
-        get => InfoFilter.IsChecked == true;
-        set => InfoFilter.IsChecked = value;
+        get => InfoFilter.IsOn;
+        set => InfoFilter.IsOn = value;
     }
 
     public bool ShowWarnings
     {
-        get => WarningsFilter.IsChecked == true;
-        set => WarningsFilter.IsChecked = value;
+        get => WarningsFilter.IsOn;
+        set => WarningsFilter.IsOn = value;
     }
 
     public bool ShowErrors
     {
-        get => ErrorsFilter.IsChecked == true;
-        set => ErrorsFilter.IsChecked = value;
+        get => ErrorsFilter.IsOn;
+        set => ErrorsFilter.IsOn = value;
     }
 
     public TextEditor Box { get; }
 
     public LauncherLog Log { get; }
+
+    // The filter a line of that kind counts under. All but warnings and errors are info.
+    internal LogFilter FilterFor(LogKind kind) => kind switch
+    {
+        LogKind.Warning => WarningsFilter,
+        LogKind.Error => ErrorsFilter,
+        _ => InfoFilter,
+    };
 
     internal double VerticalOffset => Box.VerticalOffset;
 
@@ -151,8 +152,6 @@ internal sealed class LogPanel : Grid
 
     // Following the end goes on until the user scrolls away: the extent keeps changing as lines are measured (and as old
     // ones are trimmed), so one scroll to the end is not enough, and the view is put back whenever the extent moves.
-    private void OnLinesLaidOut(object? sender, EventArgs e) => KeepAtEnd();
-
     private void KeepAtEnd()
     {
         if (_scrollToEnd && Box.ExtentHeight - (Box.VerticalOffset + Box.ViewportHeight) >= 1)
@@ -172,28 +171,5 @@ internal sealed class LogPanel : Grid
         {
             scroller.Offset = new Vector(0, offset);
         }
-    }
-
-    private ToggleButton Filter(string icon, string tip, string? brush, out TextBlock count)
-    {
-        var button = new ToggleButton();
-        button.Classes.Add("LogFilterButton");
-        ToolTip.SetTip(button, tip);
-        Avalonia.Automation.AutomationProperties.SetName(button, tip);
-        var path = new Avalonia.Controls.Shapes.Path
-        {
-            Width = 24, Height = 24, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round, StrokeLineCap = PenLineCap.Round,
-        };
-        path.Bind(Avalonia.Controls.Shapes.Path.DataProperty, path.GetResourceObservable(icon));
-        path.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,
-            brush is null ? button.GetObservable(TemplatedControl.ForegroundProperty) : path.GetResourceObservable(brush));
-
-        count = new TextBlock { Text = "0", VerticalAlignment = VerticalAlignment.Center };
-        count.Bind(TextBlock.ForegroundProperty, button.GetObservable(TemplatedControl.ForegroundProperty));
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new Viewbox { Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0), Child = path });
-        row.Children.Add(count);
-        button.Content = row;
-        return button;
     }
 }

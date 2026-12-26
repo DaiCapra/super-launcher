@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Media;
 
 namespace Super.Launcher;
 
@@ -37,8 +36,6 @@ internal abstract class SettingsPage : ISettingsPage
         Form?.Filter(query);
     }
 
-    protected IBrush Brush(string key) => Context.Resources.ThemeBrush(key);
-
     protected void AddToolbar(Control toolbar)
     {
         DockPanel.SetDock(toolbar, Dock.Top);
@@ -49,8 +46,7 @@ internal abstract class SettingsPage : ISettingsPage
     {
         form.Expanded = Form?.Expanded ?? form.Expanded;
         Form = form;
-        form.Build(shape);
-        form.Filter(_query);
+        form.Build(shape, _query);
         _body.Content = form.Panel;
     }
 
@@ -58,7 +54,7 @@ internal abstract class SettingsPage : ISettingsPage
     {
         Form = null;
         var panel = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
-        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Foreground = Brush("WarningBrush") });
+        panel.Children.Add(Context.Message(message, "WarningBrush", new Thickness(0, 0, 0, 10)));
         if (action is not null)
         {
             panel.Children.Add(action);
@@ -79,7 +75,7 @@ internal abstract class SettingsPage : ISettingsPage
         {
             ShowMessage(missing, action);
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e) when (Failure.IsFile(e) || e is JsonException or InvalidOperationException)
         {
             // A file that exists but can't be read is never overwritten.
             ShowMessage($"{file} couldn't be read: {e.Message} Fix the file or restore it from git.");

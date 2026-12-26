@@ -1,4 +1,3 @@
-using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -30,6 +29,14 @@ public class SettingsDocumentTests
         Assert.False(SettingsDocument.IsVector(JsonNode.Parse("[1]")));
         Assert.False(SettingsDocument.IsVector(JsonNode.Parse("[1, 2, 3, 4, 5]")));
         Assert.False(SettingsDocument.IsVector(JsonNode.Parse("""[1, "2"]""")));
+    }
+
+    [Fact]
+    public void A_Palette_Is_A_Filled_Array_Of_Colours()
+    {
+        Assert.True(SettingsDocument.IsPalette(JsonNode.Parse("""[{ "r": 1, "g": 0, "b": 0, "a": 1 }]""")));
+        Assert.False(SettingsDocument.IsPalette(JsonNode.Parse("[]")));
+        Assert.False(SettingsDocument.IsPalette(JsonNode.Parse("""[{ "r": 1, "g": 0, "b": 0, "a": 1 }, 3]""")));
     }
 
     [Fact]
@@ -143,111 +150,5 @@ public class SettingsDocumentTests
     public void Labels_Split_Camel_Case(string key, string label)
     {
         Assert.Equal(label, SettingsPath.Label(key));
-    }
-}
-
-public class OverrideDocumentTests
-{
-    private const string Truth = "{\n  \"kind\": \"GameAsset\",\n  \"seed\": 42,\n  \"world\": {\n    \"width\": 32,\n    \"trees\": true\n  }\n}";
-
-    private static OverrideDocument Make(string? dev = null)
-    {
-        var truth = SettingsDocument.Parse("truth.json", Truth);
-        var overrides = dev is null ? OverrideDocument.CreateFrom(truth, "dev.json") : SettingsDocument.Parse("dev.json", dev);
-        return new OverrideDocument(overrides, truth, path => path == "kind");
-    }
-
-    [Fact]
-    public void Created_From_Truth_Is_Enabled_With_Nothing_Pinned()
-    {
-        var overrides = Make();
-
-        Assert.True(overrides.Enabled);
-        Assert.Empty(overrides.Pinned);
-        Assert.Equal(32, overrides.Overrides.Get("world.width")!.GetValue<int>());
-    }
-
-    [Fact]
-    public void Setting_Unlike_Truth_Pins_And_Setting_Back_Unpins()
-    {
-        var overrides = Make();
-
-        overrides.Set("world.width", JsonValue.Create(4));
-        Assert.Equal(["world.width"], overrides.Pinned);
-        Assert.Equal(4, overrides.Get("world.width")!.GetValue<int>());
-
-        overrides.Set("world.width", JsonValue.Create(32));
-        Assert.Empty(overrides.Pinned);
-    }
-
-    [Fact]
-    public void Reset_Copies_Truth_And_Unpins()
-    {
-        var overrides = Make();
-        overrides.Set("seed", JsonValue.Create(7));
-
-        overrides.Reset("seed");
-
-        Assert.Empty(overrides.Pinned);
-        Assert.Equal(42, overrides.Overrides.Get("seed")!.GetValue<int>());
-    }
-
-    [Fact]
-    public void Sync_Follows_Truth_Only_Where_Unpinned()
-    {
-        var overrides = Make();
-        overrides.Set("seed", JsonValue.Create(7));
-        overrides.Truth.Set("seed", JsonValue.Create(1));
-        overrides.Truth.Set("world.width", JsonValue.Create(64));
-
-        Assert.True(overrides.SyncUnpinned());
-
-        Assert.Equal(7, overrides.Overrides.Get("seed")!.GetValue<int>());
-        Assert.Equal(64, overrides.Overrides.Get("world.width")!.GetValue<int>());
-        Assert.False(overrides.SyncUnpinned());
-    }
-
-    [Fact]
-    public void Sync_Leaves_Ignored_Keys_Alone()
-    {
-        var overrides = Make("{\n  \"kind\": \"DevAsset\",\n  \"enabled\": false,\n  \"seed\": 42,\n  \"world\": {\n    \"width\": 32,\n    \"trees\": true\n  },\n  \"overriddenPaths\": []\n}");
-
-        Assert.False(overrides.SyncUnpinned());
-        Assert.Equal("DevAsset", overrides.Overrides.Get("kind")!.GetValue<string>());
-    }
-
-    [Fact]
-    public void Reset_All_Keeps_Enabled_And_Kind()
-    {
-        var overrides = Make("{\n  \"kind\": \"DevAsset\",\n  \"enabled\": false,\n  \"seed\": 1,\n  \"overriddenPaths\": [\"seed\"]\n}");
-
-        overrides.ResetAll();
-
-        Assert.False(overrides.Enabled);
-        Assert.Empty(overrides.Pinned);
-        Assert.Equal("DevAsset", overrides.Overrides.Get("kind")!.GetValue<string>());
-        Assert.Equal(42, overrides.Overrides.Get("seed")!.GetValue<int>());
-        Assert.True(overrides.Overrides.Get("world.trees")!.GetValue<bool>());
-    }
-
-    [Fact]
-    public void Enabled_Toggles_The_File()
-    {
-        var overrides = Make();
-
-        overrides.Enabled = false;
-
-        Assert.False(overrides.Overrides.Get("enabled")!.GetValue<bool>());
-    }
-}
-
-public class PaletteTests
-{
-    [Fact]
-    public void A_Palette_Is_A_Filled_Array_Of_Colours()
-    {
-        Assert.True(SettingsDocument.IsPalette(JsonNode.Parse("""[{ "r": 1, "g": 0, "b": 0, "a": 1 }]""")));
-        Assert.False(SettingsDocument.IsPalette(JsonNode.Parse("[]")));
-        Assert.False(SettingsDocument.IsPalette(JsonNode.Parse("""[{ "r": 1, "g": 0, "b": 0, "a": 1 }, 3]""")));
     }
 }

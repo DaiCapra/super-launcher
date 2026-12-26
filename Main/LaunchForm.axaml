@@ -28,8 +28,7 @@
                 <StackPanel x:Name="SwitchPanel" Margin="0,0,0,8" />
                 <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
                     <TextBlock x:Name="ConfigurationLabel" Text="Setup" Classes="FieldLabel" Margin="0,0,10,8" />
-                    <ComboBox x:Name="ConfigurationBox" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch"
-                              ToolTip.Tip="A configuration from launcher.json: fills the fields it sets and adds its arguments." />
+                    <ComboBox x:Name="ConfigurationBox" Grid.Column="1" Margin="0,0,0,8" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="1" Text="Seed" Classes="FieldLabel" Margin="0,0,10,8" />
                     <TextBox x:Name="SeedBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" ToolTip.Tip="--seed. Empty picks one at random." />
                     <TextBlock x:Name="RendererLabel" Grid.Row="2" Text="Renderer" Classes="FieldLabel" Margin="0,0,10,8" />

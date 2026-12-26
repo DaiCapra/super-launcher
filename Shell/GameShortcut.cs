@@ -11,11 +11,6 @@ namespace Super.Launcher;
 // window handles the same keys itself (see MainWindow).
 internal sealed class GameShortcut : IDisposable
 {
-    private const int KeyboardHook = 13;
-    private const int KeyDown = 0x100;
-    private const int KeyUp = 0x101;
-    private const int SystemKeyDown = 0x104;
-    private const int SystemKeyUp = 0x105;
     private const int TabKey = 0x09;
     private const int ShiftKey = 0x10;
     private const int ControlKey = 0x11;
@@ -39,7 +34,7 @@ internal sealed class GameShortcut : IDisposable
         _togglePlay = new Shortcut(SectionFires, togglePlay, repeats: false);
         _switchTab = new Shortcut(TabFires, switchTab, repeats: true);
         _callback = HandleKey;
-        _hook = SetWindowsHookEx(KeyboardHook, _callback, GetModuleHandle(null), 0);
+        _hook = SetWindowsHookEx(WhKeyboardLl, _callback, GetModuleHandle(null), 0);
         if (_hook == IntPtr.Zero)
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -50,10 +45,10 @@ internal sealed class GameShortcut : IDisposable
     {
         if (code >= 0)
         {
-            int kind = message.ToInt32();
+            uint kind = (uint)message.ToInt32();
             int key = Marshal.ReadInt32(data);
-            bool down = kind == KeyDown || kind == SystemKeyDown;
-            bool up = kind == KeyUp || kind == SystemKeyUp;
+            bool down = kind is WmKeyDown or WmSysKeyDown;
+            bool up = kind is WmKeyUp or WmSysKeyUp;
             _sectionScan = VkKeyScanEx('§', GetKeyboardLayout(0));
             bool section = _sectionScan != -1 && key == (_sectionScan & 0xff);
             if (_switchTab.Handle(key == TabKey, down, up) || _togglePlay.Handle(section, down, up))

@@ -11,12 +11,8 @@ namespace Super.Launcher;
 // WM_WINDOWPOSCHANGING, after the usual WM_GETMINMAXINFO, so both are answered here. Elsewhere this does nothing.
 public sealed class MaximizedBounds
 {
-    private const uint WmGetMinMaxInfo = 0x0024;
-    private const uint WmWindowPosChanging = 0x0046;
-
     private readonly Window _window;
     private readonly Func<bool> _coverTaskbar;
-    private readonly bool _native;
 
     // How far a maximized window's frame reaches beyond the monitor. Windows says so in its own answer to
     // WM_GETMINMAXINFO, which comes before the window is placed.
@@ -28,8 +24,7 @@ public sealed class MaximizedBounds
         _coverTaskbar = coverTaskbar;
         // The hook is kept with the window and runs once it has a Windows handle, which it may not have yet; a window
         // with none, as in a test, never calls it.
-        _native = OperatingSystem.IsWindows();
-        if (_native)
+        if (OperatingSystem.IsWindows())
         {
             Win32Properties.AddWndProcHookCallback(window, Hook);
         }
@@ -48,13 +43,10 @@ public sealed class MaximizedBounds
     {
         bool maximized = _window.WindowState == WindowState.Maximized;
         _window.Topmost = maximized && _coverTaskbar();
-        if (!_native || !maximized || !_coverTaskbar() || _window.TryGetPlatformHandle() is not { HandleDescriptor: "HWND" } handle
-            || Area(handle.Handle) is not { } area)
+        if (maximized && _window.TryGetPlatformHandle() is { HandleDescriptor: "HWND" } handle && Area(handle.Handle) is { } area)
         {
-            return;
+            SetWindowPos(handle.Handle, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, SwpNoZOrder | SwpNoActivate);
         }
-
-        SetWindowPos(handle.Handle, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, SwpNoZOrder | SwpNoActivate);
     }
 
     // The area a maximized window fills: the whole monitor it's on. Null while the work area is right, which Avalonia does.
@@ -81,13 +73,12 @@ public sealed class MaximizedBounds
                 return IntPtr.Zero;
             }
 
-            minMax.MaxPosition = new Point32 { X = -_frame, Y = -_frame };
-            minMax.MaxSize = new Point32 { X = area.Width + 2 * _frame, Y = area.Height + 2 * _frame };
+            minMax.MaxPosition = new ScreenPoint { X = -_frame, Y = -_frame };
+            minMax.MaxSize = new ScreenPoint { X = area.Width + 2 * _frame, Y = area.Height + 2 * _frame };
             Marshal.StructureToPtr(minMax, lParam, true);
             handled = true;
         }
-        else if (message == WmWindowPosChanging && (GetWindowLongPtr(hwnd, GwlStyle).ToInt64() & WsMaximize) != 0
-            && Area(hwnd) is { } cover)
+        else if (message == WmWindowPosChanging && HasStyle(hwnd, WsMaximize) && Area(hwnd) is { } cover)
         {
             var position = Marshal.PtrToStructure<WindowPos>(lParam);
             if ((position.Flags & (SwpNoMove | SwpNoSize)) != (SwpNoMove | SwpNoSize))
@@ -102,34 +93,5 @@ public sealed class MaximizedBounds
         }
 
         return IntPtr.Zero;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Point32
-    {
-        public int X;
-        public int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowPos
-    {
-        public IntPtr Window;
-        public IntPtr InsertAfter;
-        public int X;
-        public int Y;
-        public int Width;
-        public int Height;
-        public uint Flags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MinMaxInfo
-    {
-        public Point32 Reserved;
-        public Point32 MaxSize;
-        public Point32 MaxPosition;
-        public Point32 MinTrackSize;
-        public Point32 MaxTrackSize;
     }
 }

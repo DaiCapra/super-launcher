@@ -2,10 +2,9 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
+using CurveKey = (string File, string Pointer);
 
 namespace Super.Launcher;
 
@@ -21,21 +20,20 @@ internal sealed class CurvesPage : ISettingsPage
     private readonly CurveEditor _editor;
     private readonly Dictionary<string, CurveFile> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<CurveFile> _unsaved = [];
-    private readonly Dictionary<(string File, string Pointer), string> _firstRead = [];
+    private readonly Dictionary<CurveKey, string> _firstRead = [];
     private readonly List<Item> _items = [];
     private readonly List<(TextBlock Header, string File)> _headers = [];
-    private readonly DispatcherTimer _save;
+    private readonly SaveLater _save;
     private readonly IBrush _secondary;
-    private (string File, string Pointer)? _selected;
+    private CurveKey? _selected;
     private string _query = "";
 
     public CurvesPage(SettingsPageContext context)
     {
         _context = context;
-        _secondary = FindBrush("SecondaryTextBrush");
+        _secondary = context.Resources.ThemeBrush("SecondaryTextBrush");
         _editor = new CurveEditor(context.Resources, Apply, Revert);
-        _save = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Save());
-        _save.Stop();
+        _save = new SaveLater(TimeSpan.FromMilliseconds(200), () => _unsaved.Select(file => (file.Path, (Action)(() => Save(file)))), _editor.ShowError);
 
         context.AddNote(_view);
         var columns = new Grid { ColumnDefinitions = { new ColumnDefinition(340, GridUnitType.Pixel), new ColumnDefinition(1, GridUnitType.Star) } };
@@ -49,7 +47,7 @@ internal sealed class CurvesPage : ISettingsPage
         _view.DetachedFromVisualTree += (_, _) =>
         {
             _editor.Play(false);
-            Save();
+            Flush();
         };
     }
 
@@ -59,7 +57,7 @@ internal sealed class CurvesPage : ISettingsPage
 
     public void Shown()
     {
-        Save();
+        Flush();
         _editor.Play(true);
         var problems = new List<string>();
         foreach (string file in _context.Tab.AllFiles)
@@ -71,7 +69,7 @@ internal sealed class CurvesPage : ISettingsPage
                     _files[file] = CurveFile.Load(_context.Files.FullPath(file), _context.Tab.CurveKeys);
                 }
             }
-            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+            catch (Exception e) when (Failure.IsFile(e) || e is JsonException)
             {
                 _files.Remove(file);
                 problems.Add($"{file} couldn't be read: {e.Message}");
@@ -82,7 +80,7 @@ internal sealed class CurvesPage : ISettingsPage
         Select(_selected is { } selected && _items.Any(item => item.Key == selected) ? selected : _items.FirstOrDefault()?.Key);
     }
 
-    public void Flush() => Save();
+    public void Flush() => _save.Flush();
 
     public void Filter(string query)
     {
@@ -100,8 +98,6 @@ internal sealed class CurvesPage : ISettingsPage
 
     private CurveEntry? Current => _selected is { } selected && _files.TryGetValue(selected.File, out var file) ? file.Find(selected.Pointer) : null;
 
-    private IBrush FindBrush(string key) => _context.Resources.ThemeBrush(key);
-
     private void BuildList(List<string> problems)
     {
         _list.Children.Clear();
@@ -109,7 +105,7 @@ internal sealed class CurvesPage : ISettingsPage
         _headers.Clear();
         foreach (string problem in problems)
         {
-            _list.Children.Add(new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4), Foreground = FindBrush("WarningBrush") });
+            _list.Children.Add(_context.Message(problem, "WarningBrush", new Thickness(0, 4, 0, 4)));
         }
 
         foreach (string file in _context.Tab.AllFiles)
@@ -155,27 +151,21 @@ internal sealed class CurvesPage : ISettingsPage
         text.Children.Add(summary);
         DockPanel.SetDock(graph, Dock.Left);
         var element = new Border { Child = new DockPanel { Children = { graph, text } }, Padding = new Thickness(6), CornerRadius = new CornerRadius(4),
-            Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent };
         ToolTip.SetTip(element, $"{entry.Label}\n{entry.Detail}".Trim());
         var item = new Item((file, entry.Pointer), element, graph, summary, $"{entry.Label} {entry.Detail} {entry.Shape.Summary} {file}".ToLowerInvariant());
-        var hover = FindBrush("HoverBrush");
-        element.PointerReleased += (_, e) =>
-        {
-            if (e.InitialPressMouseButton == MouseButton.Left)
-            {
-                Select(item.Key);
-            }
-        };
+        var hover = _context.Resources.ThemeBrush("HoverBrush");
+        element.WhenClicked(() => Select(item.Key));
         element.PointerEntered += (_, _) => element.Background = hover;
         element.PointerExited += (_, _) => element.Background = Brushes.Transparent;
         _items.Add(item);
         _list.Children.Add(element);
     }
 
-    private void Select((string File, string Pointer)? selected)
+    private void Select(CurveKey? selected)
     {
         _selected = selected;
-        var accent = FindBrush("AccentBrush");
+        var accent = _context.Resources.ThemeBrush("AccentBrush");
         foreach (var item in _items)
         {
             item.Element.BorderBrush = selected == item.Key ? accent : Brushes.Transparent;
@@ -237,14 +227,13 @@ internal sealed class CurvesPage : ISettingsPage
         }
 
         _unsaved.Add(file);
-        _save.Stop();
         if (later)
         {
-            _save.Start();
+            _save.Edited();
         }
         else
         {
-            Save();
+            Flush();
         }
 
         if (file.Find(selected.Pointer) is { } entry && _items.FirstOrDefault(item => item.Key == selected) is { } shown)
@@ -256,22 +245,12 @@ internal sealed class CurvesPage : ISettingsPage
         ShowEditor();
     }
 
-    private void Save()
+    // A file that couldn't be written stays unsaved, to try again with the next.
+    private void Save(CurveFile file)
     {
-        _save.Stop();
-        foreach (var file in _unsaved.ToList())
-        {
-            try
-            {
-                file.Save();
-                _unsaved.Remove(file);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                _editor.ShowError($"Couldn't save {file.Path}: {e.Message}");
-            }
-        }
+        file.Save();
+        _unsaved.Remove(file);
     }
 
-    private sealed record Item((string File, string Pointer) Key, Border Element, CurveGraph Graph, TextBlock Summary, string SearchText);
+    private sealed record Item(CurveKey Key, Border Element, CurveGraph Graph, TextBlock Summary, string SearchText);
 }

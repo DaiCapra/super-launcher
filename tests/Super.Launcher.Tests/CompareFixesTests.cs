@@ -1,13 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
-using Avalonia.Media;
-using Avalonia.VisualTree;
 using System.Text.Json.Nodes;
 
 namespace Super.Launcher.Tests;
@@ -15,26 +12,12 @@ namespace Super.Launcher.Tests;
 // Differences from the WPF launcher found by drawing both side by side, and the small behaviours checked against it.
 public sealed class CompareFixesTests
 {
-    private static (LogPanel Panel, Window Window) LogWindow()
-    {
-        var panel = new LogPanel();
-        var window = new Window { Content = panel, Width = 600, Height = 300 };
-        window.Show();
-        WindowShots.Settle();
-        return (panel, window);
-    }
-
     [AvaloniaFact]
     public void TheLogEndsAtItsLastLineWithNoRoomBelow()
     {
-        var (panel, window) = LogWindow();
-        for (int i = 0; i < 200; i++)
-        {
-            panel.Log.Add($"line {i}");
-        }
-
-        panel.Log.Flush();
-        WindowShots.Settle();
+        var (window, panel) = LogPage.Host();
+        panel.Log.AddLines("line", 200);
+        panel.Log.Settle();
 
         var box = panel.Box;
         Assert.False(box.Options.AllowScrollBelowDocument);
@@ -49,7 +32,7 @@ public sealed class CompareFixesTests
     [AvaloniaFact]
     public void WrappedLinesEndWithTheLastLineFullyVisible()
     {
-        var (panel, window) = LogWindow();
+        var (window, panel) = LogPage.Host();
         string wide = string.Concat(Enumerable.Repeat("wrapping words ", 30));
         for (int round = 0; round < 6; round++)
         {
@@ -58,8 +41,7 @@ public sealed class CompareFixesTests
                 panel.Log.Add($"{round}/{i} {wide}");
             }
 
-            panel.Log.Flush();
-            WindowShots.Settle();
+            panel.Log.Settle();
             var box = panel.Box;
             var last = box.TextArea.TextView.VisualLines[^1];
             Assert.True(last.Height > 20, "The lines should wrap.");
@@ -74,14 +56,9 @@ public sealed class CompareFixesTests
     [AvaloniaFact]
     public void FollowingStopsWhenTheUserScrollsUpAndResumesAtTheEnd()
     {
-        var (panel, window) = LogWindow();
-        for (int i = 0; i < 300; i++)
-        {
-            panel.Log.Add("line " + i);
-        }
-
-        panel.Log.Flush();
-        WindowShots.Settle();
+        var (window, panel) = LogPage.Host();
+        panel.Log.AddLines("line", 300);
+        panel.Log.Settle();
         Assert.True(panel.IsAtEnd());
 
         var point = new Point(300, 150);
@@ -89,25 +66,15 @@ public sealed class CompareFixesTests
         WindowShots.Settle();
         double offset = panel.VerticalOffset;
         Assert.False(panel.IsAtEnd());
-        for (int i = 0; i < 50; i++)
-        {
-            panel.Log.Add("more " + i);
-        }
-
-        panel.Log.Flush();
-        WindowShots.Settle();
+        panel.Log.AddLines("more", 50);
+        panel.Log.Settle();
         Assert.Equal(offset, panel.VerticalOffset, 1);
 
         window.MouseWheel(point, new Vector(0, -1000));
         WindowShots.Settle();
         Assert.True(panel.IsAtEnd());
-        for (int i = 0; i < 50; i++)
-        {
-            panel.Log.Add("again " + i);
-        }
-
-        panel.Log.Flush();
-        WindowShots.Settle();
+        panel.Log.AddLines("again", 50);
+        panel.Log.Settle();
         Assert.True(panel.Box.ExtentHeight - (panel.Box.VerticalOffset + panel.Box.ViewportHeight) < 1);
         window.Close();
     }
@@ -115,10 +82,9 @@ public sealed class CompareFixesTests
     [AvaloniaFact]
     public void MonoTextIsDrawnLightAndStepLinesHeavier()
     {
-        var (panel, window) = LogWindow();
+        var (window, panel) = LogPage.Host();
         panel.Log.Add("a step", LogKind.Step);
-        panel.Log.Flush();
-        WindowShots.Settle();
+        panel.Log.Settle();
 
         // Skia draws light text on dark heavier than WPF did (see Theme.MonoWeight), so the log's own weight is the lighter one.
         Assert.Equal(Super.Launcher.Theme.MonoWeight, panel.Box.FontWeight);
@@ -137,10 +103,10 @@ public sealed class CompareFixesTests
         var kind = (TreeViewItem)view.Tree.Items[0]!;
         var group = (TreeViewItem)kind.Items[0]!;
         var leaf = (TreeViewItem)group.Items[0]!;
-        double Row(TreeViewItem item) => item.GetVisualDescendants().OfType<Border>().First(border => border.Name == "PART_LayoutRoot").Bounds.Height;
+        double Row(TreeViewItem item) => item.Descendants<Border>().First(border => border.Name == "PART_LayoutRoot").Bounds.Height;
         Assert.Equal(16, Row(kind), 1);
         Assert.Equal(16, Row(leaf), 1);
-        double Icon(TreeViewItem item) => item.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_HeaderPresenter")
+        double Icon(TreeViewItem item) => item.Descendants<ContentPresenter>().First(presenter => presenter.Name == "PART_HeaderPresenter")
             .TranslatePoint(default, view.Tree)!.Value.X;
         Assert.Equal(19, Icon(group) - Icon(kind), 1);
         Assert.Equal(19, Icon(leaf) - Icon(group), 1);
@@ -151,8 +117,7 @@ public sealed class CompareFixesTests
     public void TheRecorderComboBoxesFillTheirColumnLikeWpfs()
     {
         using var game = new TestGameFolder("""{ "name": "Test", "gameProject": "src/Test.csproj", "gameRecordFolder": "recordings" }""");
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         window.RecorderTab.IsChecked = true;
         WindowShots.Settle();
 
@@ -174,13 +139,13 @@ public sealed class CompareFixesTests
         WindowShots.Settle();
 
         // WPF's rows are 21 px: a slider of 18 and 2 px margins above and below.
-        foreach (var slider in picker.Popup.Child!.GetVisualDescendants().OfType<Slider>())
+        foreach (var slider in picker.Popup.Child!.Descendants<Slider>())
         {
             Assert.Equal(18, slider.Bounds.Height, 1);
             Assert.True(slider.Focusable);
         }
 
-        Assert.Equal(4, picker.Popup.Child!.GetVisualDescendants().OfType<Slider>().Count());
+        Assert.Equal(4, picker.Popup.Child!.Descendants<Slider>().Count());
         window.Close();
     }
 
@@ -188,8 +153,7 @@ public sealed class CompareFixesTests
     public void TheSwitchSegmentsShowTheirTooltipsWhileDisabled()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         Assert.False(window.GameStopButton.IsEnabled);
         Assert.True(ToolTip.GetShowOnDisabled(window.GameStopButton));
@@ -204,12 +168,11 @@ public sealed class CompareFixesTests
     public async Task EnterInASingleLineFieldPressesPlayAsInWpf()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths, background: true);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow(background: true);
         Assert.True(window.PlayButton.IsEnabled);
 
         window.LaunchForm.SeedBox.Focus();
-        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         WindowShots.Settle();
 
         // Play was pressed: the launcher is busy (a missing project ends the run soon after).
@@ -222,12 +185,11 @@ public sealed class CompareFixesTests
     public void EnterInAMultiLineFieldDoesNotPressPlay()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths, background: true);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow(background: true);
 
         window.LaunchForm.SeedBox.AcceptsReturn = true;
         window.LaunchForm.SeedBox.Focus();
-        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         WindowShots.Settle();
 
         Assert.True(window.PlayButton.IsEnabled);
@@ -237,15 +199,14 @@ public sealed class CompareFixesTests
     [AvaloniaFact]
     public async Task TheLogCopiesItsSelectionToTheClipboard()
     {
-        var (panel, window) = LogWindow();
+        var (window, panel) = LogPage.Host();
         panel.Log.Add("one");
         panel.Log.Add("two", LogKind.Error);
-        panel.Log.Flush();
-        WindowShots.Settle();
+        panel.Log.Settle();
 
         panel.Box.TextArea.Focus();
-        window.KeyPress(Key.A, WindowShots.CommandKey, PhysicalKey.A, "a");
-        window.KeyPress(Key.C, WindowShots.CommandKey, PhysicalKey.C, "c");
+        window.KeyPressQwerty(PhysicalKey.A, WindowShots.CommandKey);
+        window.KeyPressQwerty(PhysicalKey.C, WindowShots.CommandKey);
         WindowShots.Settle();
 
         string? copied = await window.Clipboard!.TryGetTextAsync();

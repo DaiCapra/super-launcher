@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -60,19 +59,25 @@ public static class BuildStamp
 
     // A hash of every file under the folders (bin and obj left out): its path from root, write time and size.
     // Extra lines go in first.
-    public static string Sources(string root, IEnumerable<string> folders, params string[] extra)
+    public static string Sources(string root, IEnumerable<string> folders, params string[] extra) => Sources(root, folders, [], extra);
+
+    // The same, without the excluded folders.
+    public static string Sources(string root, IEnumerable<string> folders, IEnumerable<string> excluded, string[] extra)
     {
+        var skipped = excluded.Select(folder => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))).ToHashSet(Platform.PathComparer);
         // The listing holds each file's time and size, so a file that goes while this runs (an editor's temporary
         // one) isn't looked at again.
         var lines = folders
-            .SelectMany(folder => Files(new DirectoryInfo(folder)))
+            .SelectMany(folder => Files(new DirectoryInfo(folder), skipped))
             .Select(info => $"{Path.GetRelativePath(root, info.FullName)}|{TimeAndSize(info)}")
             .Order(StringComparer.Ordinal);
         return Hash(string.Join("\n", extra.Concat(lines)));
     }
 
-    private static IEnumerable<FileInfo> Files(DirectoryInfo folder) => folder.Exists
-        ? folder.EnumerateFiles().Concat(folder.EnumerateDirectories().Where(child => !IsBuildOutput(child.Name)).SelectMany(Files))
+    private static IEnumerable<FileInfo> Files(DirectoryInfo folder, HashSet<string> skipped) => folder.Exists
+        ? folder.EnumerateFiles().Concat(folder.EnumerateDirectories()
+            .Where(child => !IsBuildOutput(child.Name) && !skipped.Contains(child.FullName))
+            .SelectMany(child => Files(child, skipped)))
         : [];
 
     private static bool IsBuildOutput(string name) =>
@@ -80,26 +85,10 @@ public static class BuildStamp
 
     public static string Read(string file) => File.Exists(file) ? File.ReadAllText(file) : "";
 
-    public static void Write(string file, string stamp)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, stamp);
-    }
+    public static void Write(string file, string stamp) => TextFile.Write(file, stamp);
 
     private static IEnumerable<string> Lines(string text) =>
         text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0);
 
-    internal static string Git(string folder, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("git", ["-C", folder, .. arguments])
-        {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var git = Process.Start(start)!;
-        string output = git.StandardOutput.ReadToEnd();
-        git.WaitForExit();
-        return output;
-    }
+    internal static string Git(string folder, params string[] arguments) => ProgramOutput.Read("git", ["-C", folder, .. arguments]);
 }

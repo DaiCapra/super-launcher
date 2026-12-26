@@ -7,10 +7,9 @@ namespace Super.Launcher;
 public partial class LaunchForm : UserControl
 {
     private GameProfile _profile = new();
-    private string[] _graphicsProfiles = [""];
-    private string[] _renderers = [""];
-    private string[] _configurations = [""];
-    private string[] _configurationLabels = ["(none)"];
+    private readonly NameChoice _graphics;
+    private readonly NameChoice _renderer;
+    private readonly NameChoice _configuration;
     private bool _showing;
     private bool _embedSupported = Platform.Current == HostOs.Windows;
     private bool _embedSetting;
@@ -19,6 +18,9 @@ public partial class LaunchForm : UserControl
     public LaunchForm()
     {
         InitializeComponent();
+        _graphics = new NameChoice(GraphicsBox, "(game default)");
+        _renderer = new NameChoice(RendererBox, "(game default)");
+        _configuration = new NameChoice(ConfigurationBox, "(none)");
         _configurationSearch = new ComboSearch(ConfigurationBox, "Search setups", MatchesConfiguration);
         foreach (var mode in new[] { RunMode, HotReloadMode, LoadSaveMode })
         {
@@ -61,14 +63,10 @@ public partial class LaunchForm : UserControl
     public void Load(GameProfile profile)
     {
         _profile = profile;
-        _graphicsProfiles = ["", .. profile.GraphicsProfiles];
-        GraphicsBox.ItemsSource = _graphicsProfiles.Select(name => name == "" ? "(game default)" : name).ToList();
-        _renderers = ["", .. profile.Renderers.Select(renderer => renderer.Name)];
-        RendererBox.ItemsSource = _renderers.Select(name => name == "" ? "(game default)" : name).ToList();
+        _graphics.Load(profile.GraphicsProfiles);
+        _renderer.Load(profile.Renderers.Select(renderer => renderer.Name));
         RendererLabel.IsVisible = RendererBox.IsVisible = profile.Renderers.Length > 0;
-        _configurations = ["", .. profile.Configurations.Select(configuration => configuration.Name)];
-        _configurationLabels = [.. _configurations.Select(name => name == "" ? "(none)" : name)];
-        ConfigurationBox.ItemsSource = _configurationLabels;
+        _configuration.Load(profile.Configurations.Select(configuration => configuration.Name));
         ConfigurationLabel.IsVisible = ConfigurationBox.IsVisible = profile.Configurations.Length > 0;
         SwitchPanel.Children.Clear();
         foreach (var item in profile.Switches)
@@ -82,7 +80,7 @@ public partial class LaunchForm : UserControl
     public void Show(LaunchSettings settings)
     {
         _showing = true;
-        ConfigurationBox.SelectedItem = _configurationLabels[Math.Max(0, Array.IndexOf(_configurations, settings.ConfigurationName))];
+        _configuration.Selected = settings.ConfigurationName;
         ShowConfigurationTip();
         _showing = false;
         RunMode.IsChecked = settings.Mode == LaunchMode.Run;
@@ -95,8 +93,8 @@ public partial class LaunchForm : UserControl
         EmbedBox.IsChecked = settings.EmbedGame;
         _embedSetting = settings.EmbedGame;
         SeedBox.Text = settings.Seed;
-        GraphicsBox.SelectedIndex = Math.Max(0, Array.IndexOf(_graphicsProfiles, settings.Graphics));
-        RendererBox.SelectedIndex = Math.Max(0, Array.IndexOf(_renderers, settings.Renderer));
+        _graphics.Selected = settings.Graphics;
+        _renderer.Selected = settings.Renderer;
         DebugBox.Text = settings.DebugChannels;
         ExtraArgsBox.Text = settings.ExtraArgs;
         foreach (var box in SwitchBoxes)
@@ -117,11 +115,11 @@ public partial class LaunchForm : UserControl
         GpuCrashDumps = GpuCrashDumpsBox.IsChecked == true,
         EmbedGame = _embedSupported ? EmbedBox.IsChecked == true : _embedSetting,
         Seed = SeedBox.Text ?? "",
-        Graphics = _graphicsProfiles[Math.Max(0, GraphicsBox.SelectedIndex)],
-        Renderer = SelectedRendererName,
+        Graphics = _graphics.Selected,
+        Renderer = _renderer.Selected,
         DebugChannels = DebugBox.Text ?? "",
         ExtraArgs = ExtraArgsBox.Text ?? "",
-        ConfigurationName = SelectedConfigurationName,
+        ConfigurationName = _configuration.Selected,
         Switches = [.. SwitchBoxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag!)],
     };
 
@@ -130,19 +128,13 @@ public partial class LaunchForm : UserControl
 
     private IEnumerable<CheckBox> SwitchBoxes => SwitchPanel.Children.OfType<CheckBox>();
 
-    private string SelectedRendererName => _renderers[Math.Max(0, RendererBox.SelectedIndex)];
-
-    // By the label, not the index: the search filters the list, which moves the indices.
-    private string SelectedConfigurationName =>
-        _configurations[Math.Max(0, Array.IndexOf(_configurationLabels, ConfigurationBox.SelectedItem as string))];
-
     private void ShowEmbedSupported() => EmbedBox.IsVisible = _embedSupported;
 
     // Every word of the query in the setup's name, as the recordings search matches, or plainly in its description.
     private bool MatchesConfiguration(object item, string query)
     {
         string name = (string)item;
-        string description = _profile.Configuration(_configurations[Array.IndexOf(_configurationLabels, name)])?.Description ?? "";
+        string description = _profile.Configuration(_configuration.NameOf(item))?.Description ?? "";
         return query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).All(term =>
             FuzzyMatch.Find(term, name) is not null || description.Contains(term, StringComparison.OrdinalIgnoreCase));
     }
@@ -169,20 +161,20 @@ public partial class LaunchForm : UserControl
         }
 
         ShowConfigurationTip();
-        if (!_showing && _profile.Configuration(SelectedConfigurationName) is { } configuration)
+        if (!_showing && _profile.Configuration(_configuration.Selected) is { } configuration)
         {
             ConfigurationPicked?.Invoke(configuration);
         }
     }
 
     private void OnRendererChanged(object? sender, SelectionChangedEventArgs e) =>
-        ToolTip.SetTip(RendererBox, _profile.Renderer(SelectedRendererName) is { } renderer
+        ToolTip.SetTip(RendererBox, _profile.Renderer(_renderer.Selected) is { } renderer
             ? Tip(renderer.Description, renderer.Arguments)
             : "What the game draws with. The default lets the game pick.");
 
     private void ShowConfigurationTip()
     {
-        var configuration = _profile.Configuration(SelectedConfigurationName);
+        var configuration = _profile.Configuration(_configuration.Selected);
         ToolTip.SetTip(ConfigurationBox, configuration is null
             ? "A configuration from launcher.json: fills the fields it sets and adds its arguments."
             : Tip(configuration.Description, configuration.Arguments));

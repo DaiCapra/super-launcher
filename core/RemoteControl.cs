@@ -39,7 +39,7 @@ public static class RemoteControl
         {
             first = Open(pipeName, PipeOptions.FirstPipeInstance);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (Failure.IsFile(exception))
         {
             return null;
         }
@@ -56,7 +56,7 @@ public static class RemoteControl
             // A launcher that is open answers at once. Without one, Connect waits the whole time.
             pipe.Connect(connectLimit ?? TimeSpan.FromMilliseconds(500));
         }
-        catch (Exception exception) when (exception is TimeoutException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is TimeoutException || Failure.IsFile(exception))
         {
             return NoLauncher;
         }

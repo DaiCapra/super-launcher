@@ -1,13 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.VisualTree;
 
 namespace Super.Launcher.Tests;
 
@@ -23,25 +21,25 @@ public sealed class StateShotTests
 
         WindowShots.Hover(sheet.Window, sheet.Normal);
         WindowShots.Save(sheet.Window, "states-hover-button");
-        Assert.Equal(Color.Parse("#FF464A51"), ((ISolidColorBrush)Face(sheet.Normal).Background!).Color);
+        Assert.Equal(Color.Parse("#FF464A51"), Ui.ColorOf(Face(sheet.Normal).Background));
 
         WindowShots.Hover(sheet.Window, sheet.Accent);
-        Assert.Equal(Color.Parse("#FF5A80B6"), ((ISolidColorBrush)Face(sheet.Accent).Background!).Color);
+        Assert.Equal(Color.Parse("#FF5A80B6"), Ui.ColorOf(Face(sheet.Accent).Background));
         WindowShots.Save(sheet.Window, "states-hover-accent");
 
         var point = WindowShots.Hover(sheet.Window, sheet.Accent);
         sheet.Window.MouseDown(point, MouseButton.Left);
         WindowShots.Settle();
-        Assert.Equal(Color.Parse("#FF3E5F8F"), ((ISolidColorBrush)Face(sheet.Accent).Background!).Color);
+        Assert.Equal(Color.Parse("#FF3E5F8F"), Ui.ColorOf(Face(sheet.Accent).Background));
         WindowShots.Save(sheet.Window, "states-pressed-accent");
         sheet.Window.MouseUp(point, MouseButton.Left);
 
         WindowShots.Hover(sheet.Window, sheet.Tab2);
         WindowShots.Save(sheet.Window, "states-hover-tab");
         WindowShots.Hover(sheet.Window, sheet.TextBox);
-        Assert.Equal(Color.Parse("#FFB5B8C0"), ((ISolidColorBrush)Part<Border>(sheet.TextBox, "Bd").BorderBrush!).Color);
+        Assert.Equal(Color.Parse("#FFB5B8C0"), Ui.ColorOf(Part<Border>(sheet.TextBox, "Bd").BorderBrush));
         WindowShots.Hover(sheet.Window, sheet.Check);
-        Assert.Equal(Color.Parse("#FFB5B8C0"), ((ISolidColorBrush)Part<Border>(sheet.Check, "Box").BorderBrush!).Color);
+        Assert.Equal(Color.Parse("#FFB5B8C0"), Ui.ColorOf(Part<Border>(sheet.Check, "Box").BorderBrush));
         sheet.Combo.IsDropDownOpen = true;
         WindowShots.Settle();
         WindowShots.Save(sheet.Window, "states-combo-open");
@@ -52,7 +50,7 @@ public sealed class StateShotTests
         WindowShots.Save(sheet.Window, "states-menu-open");
         var open = (MenuItem)sheet.Menu.Items[0]!;
         WindowShots.Hover(sheet.Window, open);
-        Assert.Equal(Color.Parse("#FF464A51"), ((ISolidColorBrush)Part<Border>(open, "Bd").Background!).Color);
+        Assert.Equal(Color.Parse("#FF464A51"), Ui.ColorOf(Part<Border>(open, "Bd").Background));
         WindowShots.Save(sheet.Window, "states-menu-hover");
         sheet.Menu.Close();
 
@@ -63,16 +61,15 @@ public sealed class StateShotTests
     public void TheCloseButtonTurnsRedOnHover()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         WindowShots.Hover(window, window.CloseWindowButton);
-        Assert.Equal(Color.Parse("#FFE81123"), ((ISolidColorBrush)Part<Border>(window.CloseWindowButton, "CaptionBd").Background!).Color);
+        Assert.Equal(Color.Parse("#FFE81123"), Ui.ColorOf(Part<Border>(window.CloseWindowButton, "CaptionBd").Background));
         WindowShots.Save(window, "states-hover-close");
         WindowShots.Hover(window, window.MinimizeButton);
-        Assert.Equal(Color.Parse("#FF3F4249"), ((ISolidColorBrush)Part<Border>(window.MinimizeButton, "CaptionBd").Background!).Color);
+        Assert.Equal(Color.Parse("#FF3F4249"), Ui.ColorOf(Part<Border>(window.MinimizeButton, "CaptionBd").Background));
         WindowShots.Hover(window, window.OptionsTab);
-        Assert.Equal(Color.Parse("#FFEEEEF2"), ((ISolidColorBrush)window.OptionsTab.Foreground!).Color);
+        Assert.Equal(Color.Parse("#FFEEEEF2"), Ui.ColorOf(window.OptionsTab.Foreground));
         window.Close();
     }
 
@@ -83,19 +80,19 @@ public sealed class StateShotTests
         sheet.Window.Show();
         WindowShots.Settle();
 
-        Assert.Equal(Color.Parse("#FF7FC28A"), ((ISolidColorBrush)Part<Border>(sheet.PlaySegment, "SegmentBd").Background!).Color);
-        Assert.Equal(Color.Parse("#FF3A3D43"), ((ISolidColorBrush)Part<Border>(sheet.StopSegment, "SegmentBd").Background!).Color);
+        Assert.Equal(Color.Parse("#FF7FC28A"), Ui.ColorOf(Part<Border>(sheet.PlaySegment, "SegmentBd").Background));
+        Assert.Equal(Color.Parse("#FF3A3D43"), Ui.ColorOf(Part<Border>(sheet.StopSegment, "SegmentBd").Background));
         sheet.PlaySegment.Tag = false;
         sheet.StopSegment.Tag = false;
         WindowShots.Settle();
-        Assert.Equal(Colors.Transparent, ((ISolidColorBrush)Part<Border>(sheet.PlaySegment, "SegmentBd").Background!).Color);
+        Assert.Equal(Colors.Transparent, Ui.ColorOf(Part<Border>(sheet.PlaySegment, "SegmentBd").Background));
         sheet.Window.Close();
     }
 
     private static Border Face(Button button) => Part<Border>(button, "Bd");
 
     private static T Part<T>(Control control, string name) where T : Control =>
-        control.GetVisualDescendants().OfType<T>().First(child => child.Name == name);
+        control.Descendants<T>().First(child => child.Name == name);
 
     private sealed class Sheet
     {

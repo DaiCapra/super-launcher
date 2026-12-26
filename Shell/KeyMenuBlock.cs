@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Win32;
+using static Super.Launcher.Native;
 
 namespace Super.Launcher;
 
@@ -9,9 +10,6 @@ namespace Super.Launcher;
 // Windows only: elsewhere the game has its own window and there is nothing to block.
 public static class KeyMenuBlock
 {
-    private const int WmSysCommand = 0x0112;
-    private const int ScKeyMenu = 0xF100;
-
     public static void Install(Window window)
     {
         if (OperatingSystem.IsWindows())

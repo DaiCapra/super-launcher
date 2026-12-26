@@ -3,8 +3,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
+using Avalonia.Media;
 
 namespace Super.Launcher.Tests;
 
@@ -25,12 +24,10 @@ public sealed class RecordingsTests
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
 
-        Assert.Equal(["demo (3)", "tip (3)"], Branches(view.Tree));
-        var demo = (TreeViewItem)view.Tree.Items[0]!;
-        Assert.Equal(["story (3)"], Branches(demo));
-        Assert.Equal(["broken", "finale", "intro"], Leaves((TreeViewItem)demo.Items[0]!));
-        var tip = (TreeViewItem)view.Tree.Items[1]!;
-        Assert.Equal(["water (1)", "woodcutting (2)"], Branches(tip));
+        Assert.Equal(["demo (3)", "tip (3)"], Headers(view.Tree));
+        Assert.Equal(["story (3)"], Headers(view.Row(0)));
+        Assert.Equal(["broken", "finale", "intro"], Headers(view.Row(0, 0)));
+        Assert.Equal(["water (1)", "woodcutting (2)"], Headers(view.Row(1)));
         Assert.Equal("6 recordings, 3 passed, 1 failed, 2 not run", view.SummaryText);
         window.Close();
     }
@@ -42,12 +39,12 @@ public sealed class RecordingsTests
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
 
-        Box(view, "Passed").IsChecked = false;
-        Box(view, "Not run").IsChecked = false;
-        Assert.Equal(["demo (1)"], Branches(view.Tree));
+        view.WithText<CheckBox>("Passed").IsChecked = false;
+        view.WithText<CheckBox>("Not run").IsChecked = false;
+        Assert.Equal(["demo (1)"], Headers(view.Tree));
         Assert.Equal(["broken"], RecordingsPage.AllLeaves(view.Tree));
 
-        Box(view, "Failed").IsChecked = false;
+        view.WithText<CheckBox>("Failed").IsChecked = false;
         Assert.Empty(view.Tree.Items);
         Assert.Contains("Nothing matches the filters", view.TreeHintText);
         window.Close();
@@ -92,11 +89,10 @@ public sealed class RecordingsTests
         view.ShowEntries(Table);
         Search(view).Text = "fsh";
 
-        var label = ((StackPanel)view.Tree.Items.Cast<TreeViewItem>().SelectMany(kind => kind.Items.Cast<TreeViewItem>())
-            .SelectMany(group => group.Items.Cast<TreeViewItem>()).Single().Header!).Children.OfType<TextBlock>().Single();
-        var runs = label.Inlines!.OfType<Run>().ToList();
+        var row = RecordingsPage.Leaves(view.Tree).Single();
+        var runs = RecordingsPage.Label(row).Inlines!.OfType<Run>().ToList();
         Assert.Equal("fishing", string.Concat(runs.Select(run => run.Text)));
-        Assert.Equal("fsh", string.Concat(runs.Where(run => run.FontWeight == global::Avalonia.Media.FontWeight.Bold).Select(run => run.Text)));
+        Assert.Equal("fsh", string.Concat(runs.Where(run => run.FontWeight == FontWeight.Bold).Select(run => run.Text)));
         window.Close();
     }
 
@@ -106,12 +102,8 @@ public sealed class RecordingsTests
         using var game = new RecordingsGame();
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
-        var tip = (TreeViewItem)view.Tree.Items[1]!;
-        var water = (TreeViewItem)tip.Items[0]!;
-        var wood = (TreeViewItem)tip.Items[1]!;
-        wood.IsExpanded = false;
-        var fishing = (TreeViewItem)water.Items[0]!;
-        view.Tree.SelectedItem = fishing;
+        view.Row(1, 1).IsExpanded = false;
+        view.Tree.SelectedItem = view.Leaf("fishing");
         Assert.Equal("fishing", view.TitleText);
 
         // The list comes again as new objects, one recording changed.
@@ -124,12 +116,11 @@ public sealed class RecordingsTests
         var picked = (TreeViewItem)view.Tree.SelectedItem!;
         Assert.Equal("fishing", RecordingsPage.Header(picked));
         Assert.Equal("fishing", view.TitleText);
-        var newTip = (TreeViewItem)view.Tree.Items[1]!;
-        Assert.False(((TreeViewItem)newTip.Items[1]!).IsExpanded, "the folded group stays folded");
-        Assert.True(((TreeViewItem)newTip.Items[0]!).IsExpanded);
+        Assert.False(view.Row(1, 1).IsExpanded, "the folded group stays folded");
+        Assert.True(view.Row(1, 0).IsExpanded);
 
         // A picked group stays picked too.
-        view.Tree.SelectedItem = ((TreeViewItem)newTip.Items[1]!);
+        view.Tree.SelectedItem = view.Row(1, 1);
         view.ShowEntries(Table);
         Assert.Equal("woodcutting", view.TitleText);
         Assert.Equal("2 recordings", view.MetaText);
@@ -142,11 +133,10 @@ public sealed class RecordingsTests
         using var game = new RecordingsGame();
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
-        var tip = (TreeViewItem)view.Tree.Items[1]!;
-        view.Tree.SelectedItem = ((TreeViewItem)((TreeViewItem)tip.Items[0]!).Items[0]!);
+        view.Tree.SelectedItem = view.Leaf("fishing");
         Assert.Equal("fishing", view.TitleText);
 
-        Box(view, "Passed").IsChecked = false;
+        view.WithText<CheckBox>("Passed").IsChecked = false;
 
         Assert.Null(view.Tree.SelectedItem);
         Assert.Equal("Recordings", view.TitleText);
@@ -160,18 +150,18 @@ public sealed class RecordingsTests
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
 
-        Assert.True(((TreeViewItem)view.Tree.Items[0]!).Focus());
-        window.KeyPress(Key.F, WindowShots.CommandKey, PhysicalKey.F, "f");
+        Assert.True(view.Row(0).Focus());
+        window.KeyPressQwerty(PhysicalKey.F, WindowShots.CommandKey);
         Assert.True(Search(view).IsFocused);
 
         Search(view).Text = "fish";
-        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Assert.Equal("", Search(view).Text);
         Assert.Equal(6, RecordingsPage.AllLeaves(view.Tree).Count);
 
         // Enter picks the first match.
         Search(view).Text = "fish";
-        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         Assert.Equal("fishing", view.TitleText);
         window.Close();
     }
@@ -182,21 +172,17 @@ public sealed class RecordingsTests
         using var game = new RecordingsGame();
         var (window, view) = RecordingsPage.Host(game);
         view.ShowEntries(Table);
-        var tip = (TreeViewItem)view.Tree.Items[1]!;
-        var group = (TreeViewItem)tip.Items[1]!;
-        view.Tree.SelectedItem = group;
+        view.Tree.SelectedItem = view.Row(1, 1);
         WindowShots.Settle();
 
         var menu = view.Tree.ContextMenu!;
         Request(view);
-        WindowShots.Settle();
         Assert.True(menu.Items.Count > 0, $"items={menu.Items.Count} open={menu.IsOpen} picked={view.TitleText}");
         Assert.Contains(menu.Items.OfType<MenuItem>(), item => (string?)item.Header == "Record 2 recordings");
         menu.Close();
 
-        view.Tree.SelectedItem = ((TreeViewItem)group.Items[0]!);
+        view.Tree.SelectedItem = view.Row(1, 1, 0);
         Request(view);
-        WindowShots.Settle();
         var headers = menu.Items.OfType<MenuItem>().Select(item => (string?)item.Header).ToList();
         Assert.Contains("Play", headers);
         Assert.Contains("Record", headers);
@@ -213,9 +199,9 @@ public sealed class RecordingsTests
     {
         using var game = new RecordingsGame();
         var (window, view) = RecordingsPage.Host(game);
-        var log = view.GetVisualDescendants().OfType<LogPanel>().Single();
-        var videoTab = view.GetVisualDescendants().OfType<RadioButton>().Single(tab => tab.Content as string == "Video");
-        var logTab = view.GetVisualDescendants().OfType<RadioButton>().Single(tab => tab.Content as string == "Log");
+        var log = view.Descendants<LogPanel>().Single();
+        var videoTab = view.Descendants<RadioButton>().Single(tab => tab.Content as string == "Video");
+        var logTab = view.Descendants<RadioButton>().Single(tab => tab.Content as string == "Log");
         Assert.False(log.IsVisible);
 
         logTab.IsChecked = true;
@@ -232,18 +218,12 @@ public sealed class RecordingsTests
     public void DrawsTheListAndItsStates()
     {
         using var game = new RecordingsGame();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window, 1100, 680);
-        window.RecordingsTab.IsVisible = true;
-        window.RecordingsTab.IsChecked = true;
-        var view = window.RecordingsView;
-        view.Load(game.Paths, game.Profile);
-        // Opening the tab reads the list through the script; what the shots show is the table, so let that finish first.
-        Wait.For(() => view.Listing.IsCompleted, what: "the list");
+        // Opening the tab reads the list through the script; what the shots show is the table.
+        var (window, view) = RecordingsPage.OpenTab(game);
         view.ShowEntries(Table);
         WindowShots.Save(window, "recordings-list");
 
-        var broken = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
+        var broken = view.Leaf("broken");
         view.Tree.SelectedItem = broken;
         WindowShots.Save(window, "recordings-failed-pick");
 
@@ -255,7 +235,7 @@ public sealed class RecordingsTests
         WindowShots.Save(window, "recordings-search");
         Search(view).Text = "";
 
-        view.Tree.SelectedItem = ((TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[1]!).Items[0]!).Items[0]!);
+        view.Tree.SelectedItem = view.Leaf("fishing");
         Request(view);
         WindowShots.Save(window, "recordings-menu");
         view.Tree.ContextMenu!.Close();
@@ -269,13 +249,7 @@ public sealed class RecordingsTests
         WindowShots.Settle();
     }
 
-    private static TextBox Search(RecordingsView view) => view.GetVisualDescendants().OfType<TextBox>().First(box => box.PlaceholderText == "Search recordings");
+    private static TextBox Search(RecordingsView view) => view.Descendants<TextBox>().First(box => box.PlaceholderText == "Search recordings");
 
-    private static CheckBox Box(RecordingsView view, string text) =>
-        view.GetVisualDescendants().OfType<CheckBox>().First(box => box.Content as string == text);
-
-    private static List<string> Branches(ItemsControl parent) =>
-        [.. parent.Items.Cast<TreeViewItem>().Select(item => RecordingsPage.Header(item))];
-
-    private static List<string> Leaves(TreeViewItem group) => [.. group.Items.Cast<TreeViewItem>().Select(item => RecordingsPage.Header(item))];
+    private static List<string> Headers(ItemsControl parent) => [.. parent.Rows().Select(RecordingsPage.Header)];
 }

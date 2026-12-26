@@ -2,9 +2,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
-using System.Linq;
 using Avalonia.VisualTree;
-using Super.Launcher;
 
 namespace Super.Launcher.Tests;
 
@@ -68,10 +66,7 @@ public static class CompareRun
                 sv.GetVisualDescendants().OfType<TextBox>().First().Text = "ambient";
                 await wait(700);
                 var swatch = sv.GetVisualDescendants().OfType<Border>().First(x => x.Width == 22 && x.IsEffectivelyVisible);
-                var pointer = new global::Avalonia.Input.Pointer(0, global::Avalonia.Input.PointerType.Mouse, true);
-                swatch.RaiseEvent(new global::Avalonia.Input.PointerReleasedEventArgs(swatch, pointer, window, default, 0,
-                    new global::Avalonia.Input.PointerPointProperties(global::Avalonia.Input.RawInputModifiers.None, global::Avalonia.Input.PointerUpdateKind.LeftButtonReleased),
-                    global::Avalonia.Input.KeyModifiers.None, global::Avalonia.Input.MouseButton.Left) { RoutedEvent = global::Avalonia.Input.InputElement.PointerReleasedEvent });
+                swatch.ReleaseLeftButton(window);
                 await wait(800);
                 var pop = sv.GetVisualDescendants().OfType<global::Avalonia.Controls.Primitives.Popup>().First(x => x.IsOpen);
                 SaveVisual(pop.Child!, Path.Combine(outDir, $"popup-picker-{suffix}.png"), scale);

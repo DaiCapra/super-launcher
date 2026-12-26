@@ -46,9 +46,25 @@ public sealed class RunningProcess
         process.OutputDataReceived += send;
         process.ErrorDataReceived += send;
         process.Start();
+        if (command.Raised)
+        {
+            Raise(process);
+        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return new RunningProcess(process, command);
+    }
+
+    // Linux and macOS let only root raise a priority, and the process may have ended already. It runs as it is then.
+    private static void Raise(Process process)
+    {
+        try
+        {
+            process.PriorityClass = ProcessPriorityClass.AboveNormal;
+        }
+        catch (Exception exception) when (Failure.IsProcess(exception) || exception is NotSupportedException)
+        {
+        }
     }
 
     public async Task<int> WaitAsync()
@@ -81,35 +97,60 @@ public sealed class RunningProcess
 
     // What Process.Kill throws for a process that's already gone, can't be opened, or whose tree only partly ended.
     private static bool IsKillFailure(Exception exception) =>
-        exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException;
+        Failure.IsProcess(exception) || exception is AggregateException;
 
     // Stops game processes started from folder (and their children) that no running launcher holds, such as one left
     // from an earlier launcher. A game another open launcher started is left running. Returns their ids.
     public static List<int> KillStrays(string exeName, string folder)
     {
         var killed = new List<int>();
-        foreach (var process in Process.GetProcessesByName(ProcessName(exeName)))
+        foreach (var process in ProcessesFrom(exeName, folder))
         {
-            using (process)
+            try
             {
-                try
+                if (!HasLauncher(process))
                 {
-                    string? path = process.MainModule?.FileName;
-                    if (path is null || !path.StartsWith(folder, Platform.PathComparison) || HasLauncher(process))
-                    {
-                        continue;
-                    }
-
                     KillTree(process);
                     killed.Add(process.Id);
                 }
-                catch (Exception exception) when (IsKillFailure(exception))
-                {
-                }
+            }
+            catch (Exception exception) when (IsKillFailure(exception))
+            {
             }
         }
 
         return killed;
+    }
+
+    // Whether a game process of exeName runs from folder.
+    public static bool RunsFrom(string exeName, string folder) => ProcessesFrom(exeName, folder).Any();
+
+    // The processes of exeName that run from folder. Each is disposed when the caller moves on to the next.
+    private static IEnumerable<Process> ProcessesFrom(string exeName, string folder)
+    {
+        foreach (var process in Process.GetProcessesByName(ProcessName(exeName)))
+        {
+            using (process)
+            {
+                if (ExePath(process) is { } path && path.StartsWith(folder, Platform.PathComparison))
+                {
+                    yield return process;
+                }
+            }
+        }
+    }
+
+    // Null for a process that's already gone or can't be opened.
+    private static string? ExePath(Process process)
+    {
+        try
+        {
+            return process.MainModule?.FileName;
+        }
+        catch (Exception exception) when (IsKillFailure(exception))
+        {
+            return null;
+        }
     }
 
     // What Process calls the exe: its file name without the suffix. Only that suffix goes, so a Linux game called
@@ -118,29 +159,6 @@ public sealed class RunningProcess
         && exeName.EndsWith(Platform.ExecutableSuffix, StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileName(exeName)[..^Platform.ExecutableSuffix.Length]
             : Path.GetFileName(exeName);
-
-    // Whether a game process of exeName runs from folder.
-    public static bool RunsFrom(string exeName, string folder)
-    {
-        foreach (var process in Process.GetProcessesByName(ProcessName(exeName)))
-        {
-            using (process)
-            {
-                try
-                {
-                    if (process.MainModule?.FileName is { } path && path.StartsWith(folder, Platform.PathComparison))
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception exception) when (IsKillFailure(exception))
-                {
-                }
-            }
-        }
-
-        return false;
-    }
 
     // Whether a running launcher started process, directly or through dotnet watch. A parent counts only if it started
     // before its child, so a reused id of a launcher that's gone doesn't.

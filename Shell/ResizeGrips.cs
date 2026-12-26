@@ -29,22 +29,22 @@ public static class ResizeGrips
         foreach (var (edge, horizontal, vertical, cursor) in edges)
         {
             bool corner = horizontal != HorizontalAlignment.Stretch && vertical != VerticalAlignment.Stretch;
+            double thickness = corner ? Thickness * 2 : Thickness;
             var grip = new Border
             {
                 Background = Brushes.Transparent,
                 HorizontalAlignment = horizontal,
                 VerticalAlignment = vertical,
-                Width = horizontal == HorizontalAlignment.Stretch ? double.NaN : corner ? Thickness * 2 : Thickness,
-                Height = vertical == VerticalAlignment.Stretch ? double.NaN : corner ? Thickness * 2 : Thickness,
+                Width = horizontal == HorizontalAlignment.Stretch ? double.NaN : thickness,
+                Height = vertical == VerticalAlignment.Stretch ? double.NaN : thickness,
                 Cursor = new Cursor(cursor),
                 [Grid.RowSpanProperty] = root.RowDefinitions.Count,
             };
-            var captured = edge;
             grip.PointerPressed += (_, e) =>
             {
                 if (window.WindowState == WindowState.Normal && window.CanResize && e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed)
                 {
-                    window.BeginResizeDrag(captured, e);
+                    window.BeginResizeDrag(edge, e);
                 }
             };
             root.Children.Add(grip);

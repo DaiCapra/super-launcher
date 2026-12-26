@@ -2,21 +2,12 @@ using System.Diagnostics;
 
 namespace Super.Launcher.Tests;
 
-// A tiny real game (a console project) in a temp folder, under its own generated name so its settings folder is its own.
-// Dispose stops what still runs from the folder and removes the folder and the settings.
-internal sealed class BuildableGame : IDisposable
+// A tiny real game (a console project) in a temp folder. Dispose stops what still runs from the folder first.
+internal sealed class BuildableGame : OwnGame
 {
-    private readonly TestGameFolder _folder;
-
-    // extraJson is more launcher.json properties, each starting with a comma.
-    public BuildableGame(string namePrefix, string extraJson, string program)
+    public BuildableGame(string namePrefix, string extraJson, string program) : base(""", "engineFolder": "" """ + extraJson, namePrefix)
     {
-        Name = namePrefix + Guid.NewGuid().ToString("N")[..8];
-        _folder = new TestGameFolder(
-            $$"""{ "name": "{{Name}}", "gameProject": "src/{{Name}}.csproj", "engineFolder": ""{{extraJson}} }""", ownSettings: true);
-        string src = Path.Combine(_folder.Root, "src");
-        Directory.CreateDirectory(src);
-        File.WriteAllText(Path.Combine(src, Name + ".csproj"), """
+        Write($"src/{Name}.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <OutputType>Exe</OutputType>
@@ -25,14 +16,10 @@ internal sealed class BuildableGame : IDisposable
               </PropertyGroup>
             </Project>
             """);
-        File.WriteAllText(Path.Combine(src, "Program.cs"), program);
+        Write("src/Program.cs", program);
     }
 
-    public string Name { get; }
-
-    public RepoPaths Paths => _folder.Paths;
-
-    public void Dispose()
+    public override void Dispose()
     {
         foreach (var process in Process.GetProcessesByName(Name))
         {
@@ -46,7 +33,7 @@ internal sealed class BuildableGame : IDisposable
             }
         }
 
-        _folder.Dispose();
+        base.Dispose();
     }
 
     // A process reports the real path of its exe. On macOS the temp folder is under /var, a link to /private/var.
@@ -59,9 +46,9 @@ internal sealed class BuildableGame : IDisposable
     {
         try
         {
-            return process.MainModule?.FileName?.StartsWith(RealPath(_folder.Root), StringComparison.OrdinalIgnoreCase) == true;
+            return process.MainModule?.FileName?.StartsWith(RealPath(Root), StringComparison.OrdinalIgnoreCase) == true;
         }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (Failure.IsProcess(exception))
         {
             return false;
         }

@@ -1,5 +1,3 @@
-using Super.Launcher;
-
 namespace Super.Launcher.Tests;
 
 public class RestartRequestTests
@@ -13,17 +11,15 @@ public class RestartRequestTests
         Assert.Equal("[trains:restart]", RestartRequest.Marker);
     }
 
-    [Fact]
-    public void Load_Line_Resumes() => Assert.True(RestartRequest.Parse("[trains:restart] load"));
-
-    [Fact]
-    public void New_Line_Starts_A_New_World() => Assert.False(RestartRequest.Parse("[trains:restart] new"));
-
-    [Fact]
-    public void Marker_After_Other_Text_Counts() => Assert.True(RestartRequest.Parse("dotnet watch 🔥 [trains:restart] load"));
-
-    [Fact]
-    public void Other_Lines_Are_Not_Requests() => Assert.Null(RestartRequest.Parse("Loaded quicksave"));
+    [Theory]
+    [InlineData("[trains:restart] load", true)]
+    [InlineData("[trains:restart] new", false)]
+    [InlineData("dotnet watch 🔥 [trains:restart] load", true)]
+    [InlineData("Loaded quicksave", null)]
+    public void A_Request_Loads_The_Save_Or_Starts_A_New_World(string line, bool? loads)
+    {
+        Assert.Equal(loads, RestartRequest.Parse(line));
+    }
 
     [Theory]
     [InlineData("dotnet watch [trains:restart-saved] ok", true)]

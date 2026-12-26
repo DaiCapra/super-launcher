@@ -63,8 +63,7 @@ public static class Platform
                 _ => MacParentId(process.Id),
             };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException
-            or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (Failure.IsFile(exception) || Failure.IsProcess(exception))
         {
             return null;
         }
@@ -87,17 +86,13 @@ public static class Platform
     // Shows a folder in the file manager.
     public static void OpenFolder(string folder)
     {
-        switch (Current)
+        if (Current == HostOs.Windows)
         {
-            case HostOs.Windows:
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
-                break;
-            case HostOs.MacOS:
-                Process.Start(new ProcessStartInfo("open") { ArgumentList = { folder }, UseShellExecute = false });
-                break;
-            default:
-                Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { folder }, UseShellExecute = false });
-                break;
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+        }
+        else
+        {
+            OpenOnDesktop(folder);
         }
     }
 
@@ -107,10 +102,10 @@ public static class Platform
         switch (Current)
         {
             case HostOs.Windows:
-                Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { $"/select,{file}" } });
+                Process.Start("explorer.exe", [$"/select,{file}"]);
                 break;
             case HostOs.MacOS:
-                Process.Start(new ProcessStartInfo("open") { ArgumentList = { "-R", file }, UseShellExecute = false });
+                Process.Start("open", ["-R", file]);
                 break;
             default:
                 OpenFolder(Path.GetDirectoryName(file) ?? file);
@@ -121,19 +116,18 @@ public static class Platform
     // Opens a file in the program the system has for it.
     public static void OpenFile(string file)
     {
-        switch (Current)
+        if (Current == HostOs.Windows)
         {
-            case HostOs.Windows:
-                Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
-                break;
-            case HostOs.MacOS:
-                Process.Start(new ProcessStartInfo("open") { ArgumentList = { file }, UseShellExecute = false });
-                break;
-            default:
-                Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { file }, UseShellExecute = false });
-                break;
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+        }
+        else
+        {
+            OpenOnDesktop(file);
         }
     }
+
+    // Opens a file or folder as a double click would, on macOS and Linux.
+    private static void OpenOnDesktop(string path) => Process.Start(Current == HostOs.MacOS ? "open" : "xdg-open", [path]);
 
     // Opens file at line in the editor, a command such as "code". On Windows that is often a .cmd file, which needs cmd.
     public static void StartEditor(string editor, string file, int line) =>
@@ -182,18 +176,7 @@ public static class Platform
     // macOS has no /proc; ps is on every Mac and prints just the number.
     private static int? MacParentId(int id)
     {
-        var start = new ProcessStartInfo("ps") { ArgumentList = { "-o", "ppid=", "-p", id.ToString(CultureInfo.InvariantCulture) } };
-        start.RedirectStandardOutput = true;
-        start.UseShellExecute = false;
-        start.CreateNoWindow = true;
-        using var ps = Process.Start(start);
-        if (ps is null)
-        {
-            return null;
-        }
-
-        string output = ps.StandardOutput.ReadToEnd();
-        ps.WaitForExit();
+        string output = ProgramOutput.Read("ps", "-o", "ppid=", "-p", id.ToString(CultureInfo.InvariantCulture));
         return int.TryParse(output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int parent) ? parent : null;
     }
 }

@@ -1,0 +1,131 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Progress bar: dark track, accent fill. Fluent's template keeps its indeterminate sweep. -->
+    <Style Selector="ProgressBar">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="MinHeight" Value="6" />
+        <Setter Property="Background" Value="{DynamicResource TrackBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="3" />
+    </Style>
+
+    <!-- The parts of a track on either side of its thumb, unseen. Stretched, or they get no size and the track draws nothing. -->
+    <Style Selector="RepeatButton.TrackButton">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <!-- The video's seek bar: a thin dark track, the played part in the accent, a round thumb. -->
+    <Style Selector="Slider.SeekSlider">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid Background="Transparent">
+                    <Border Height="4" CornerRadius="2" Background="{DynamicResource FieldBrush}" VerticalAlignment="Center" />
+                    <Track Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                           Value="{TemplateBinding Value, Mode=TwoWay}" IsDirectionReversed="{TemplateBinding IsDirectionReversed}"
+                           Orientation="Horizontal">
+                        <Track.DecreaseButton>
+                            <RepeatButton Name="PART_DecreaseButton" Classes="TrackButton PlayedTrack" />
+                        </Track.DecreaseButton>
+                        <Track.IncreaseButton>
+                            <RepeatButton Name="PART_IncreaseButton" Classes="TrackButton" />
+                        </Track.IncreaseButton>
+                        <Thumb Width="12" Height="12" Classes="SeekThumb">
+                            <Thumb.Template>
+                                <ControlTemplate>
+                                    <Ellipse Name="Dot" Fill="{DynamicResource SecondaryTextBrush}" />
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Track>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <!-- A rule, not an attribute in the template above: the TrackButton rule would beat that. -->
+    <Style Selector="RepeatButton.PlayedTrack">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Height="4" CornerRadius="2,0,0,2" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Thumb.SeekThumb:pointerover /template/ Ellipse#Dot, Thumb.SeekThumb:pressed /template/ Ellipse#Dot">
+        <Setter Property="Fill" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Slider.SeekSlider:disabled">
+        <Setter Property="Opacity" Value="0.4" />
+    </Style>
+
+    <!-- Scroll bars: a thin thumb on a dark track, no arrow buttons, always shown (no auto-hide overlay). -->
+    <Style Selector="ScrollViewer">
+        <Setter Property="ScrollViewer.AllowAutoHide" Value="False" />
+    </Style>
+    <Style Selector="ScrollBar">
+        <Setter Property="Background" Value="{DynamicResource TrackBrush}" />
+        <Setter Property="AllowAutoHide" Value="False" />
+    </Style>
+    <Style Selector="ScrollBar:vertical">
+        <Setter Property="Width" Value="10" />
+        <Setter Property="MinWidth" Value="10" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" Padding="1">
+                    <Track Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True" Minimum="{TemplateBinding Minimum}"
+                           Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
+                           ViewportSize="{TemplateBinding ViewportSize}">
+                        <Track.DecreaseButton>
+                            <RepeatButton Name="PART_PageUpButton" Classes="TrackButton" />
+                        </Track.DecreaseButton>
+                        <Track.IncreaseButton>
+                            <RepeatButton Name="PART_PageDownButton" Classes="TrackButton" />
+                        </Track.IncreaseButton>
+                        <Thumb Classes="ScrollThumb" />
+                    </Track>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ScrollBar:horizontal">
+        <Setter Property="Height" Value="10" />
+        <Setter Property="MinHeight" Value="10" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" Padding="1">
+                    <Track Name="PART_Track" Orientation="Horizontal" Minimum="{TemplateBinding Minimum}"
+                           Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
+                           ViewportSize="{TemplateBinding ViewportSize}">
+                        <Track.DecreaseButton>
+                            <RepeatButton Name="PART_PageLeftButton" Classes="TrackButton" />
+                        </Track.DecreaseButton>
+                        <Track.IncreaseButton>
+                            <RepeatButton Name="PART_PageRightButton" Classes="TrackButton" />
+                        </Track.IncreaseButton>
+                        <Thumb Classes="ScrollThumb" />
+                    </Track>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Thumb.ScrollThumb">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="Bd" Background="{DynamicResource ThumbBrush}" CornerRadius="4" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Thumb.ScrollThumb:pointerover /template/ Border#Bd, Thumb.ScrollThumb:pressed /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource SecondaryTextBrush}" />
+    </Style>
+</Styles>

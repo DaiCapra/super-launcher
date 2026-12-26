@@ -10,8 +10,7 @@ public sealed class PlayFlowTests
     public async Task EachSectionSignStartsOrStopsTheGame()
     {
         using var game = new BuildableGame("LauncherPlay", "", "while (true) { Thread.Sleep(200); }");
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         for (int round = 1; round <= 4; round++)
         {

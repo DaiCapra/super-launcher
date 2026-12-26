@@ -1,8 +1,5 @@
 using System.Diagnostics;
-using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
-using Avalonia.Interactivity;
 
 namespace Super.Launcher.Tests;
 
@@ -36,28 +33,21 @@ public sealed class RecorderFlowTests
         }
         """;
 
-    private static void Click(ToggleButton button, bool on)
-    {
-        button.IsChecked = on;
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    }
-
     [AvaloniaFact]
     public async Task TheMarkerFollowsTheRecordButtonAndStopWaitsForTheVideo()
     {
         Assert.SkipUnless(Platform.OnPath("ffmpeg"), "Recording needs ffmpeg on the PATH.");
         using var game = new BuildableGame("LauncherRec", """, "gameRecordFolder": "clips" """, Program);
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         string marker = game.Paths.GameRecordFile;
 
-        window.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.PlayButton.Press();
         await Wait.ForAsync(() => window.StatusText.Text == "Game running", 90000, "the game to run");
         Assert.True(window.GameRecordButton.IsEnabled);
         Assert.False(File.Exists(marker));
 
         // Record: the marker names the video, its frame rate and its height, and the game opens its video.
-        Click(window.GameRecordButton, true);
+        window.GameRecordButton.Press(true);
         Assert.True(File.Exists(marker));
         string[] lines = File.ReadAllLines(marker);
         Assert.Equal(3, lines.Length);
@@ -65,14 +55,14 @@ public sealed class RecorderFlowTests
         await Wait.ForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
 
         // The button off takes the marker away at once, while the game is still finishing its video.
-        Click(window.GameRecordButton, false);
+        window.GameRecordButton.Press(false);
         Assert.False(File.Exists(marker));
         await Wait.ForAsync(() => File.Exists(marker + ".finished"), 10000, "the video to finish");
         await Wait.ForAsync(() => !File.Exists(marker + ".open"), 10000, "the game's .open marker to go");
         File.Delete(marker + ".finished");
 
         // Stop in the middle of a recording: the launcher waits for the video before it kills the game.
-        Click(window.GameRecordButton, true);
+        window.GameRecordButton.Press(true);
         await Wait.ForAsync(() => File.Exists(marker + ".open"), 10000, "the game's .open marker");
         var clock = Stopwatch.StartNew();
         var lines2 = new List<string>();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 using static Super.Launcher.Tests.TestPaths;
@@ -37,17 +38,12 @@ public class PlatformTests
         Assert.Equal(expected == StringComparison.OrdinalIgnoreCase, Platform.PathComparerFor(os).Equals("A/b", "a/B"));
     }
 
-    [Fact]
-    public void Stat_Parent_Id_Is_The_Fourth_Field()
-    {
-        Assert.Equal(1, Platform.ParentIdFromStat("1234 (bash) S 1 1234 1234 34816 1234 4194304"));
-    }
-
     [Theory]
+    [InlineData("1234 (bash) S 1 1234 1234 34816 1234 4194304", 1)]
     [InlineData("42 (my game) S 7 42 42 0", 7)]
     [InlineData("42 (a) b) (c) S 9 42 42 0", 9)]
     [InlineData("42 (x) S 0 42", 0)]
-    public void Stat_Parent_Id_Is_Read_After_The_Last_Parenthesis(string stat, int expected)
+    public void Stat_Parent_Id_Is_The_Second_Field_After_The_Last_Parenthesis(string stat, int expected)
     {
         Assert.Equal(expected, Platform.ParentIdFromStat(stat));
     }
@@ -66,7 +62,7 @@ public class PlatformTests
     [Fact]
     public void The_Parent_Of_This_Process_Is_Found()
     {
-        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        using var self = Process.GetCurrentProcess();
 
         var parent = Platform.ParentId(self);
 
@@ -76,19 +72,13 @@ public class PlatformTests
     [Fact]
     public void The_Parent_Of_A_Child_Is_This_Process()
     {
-        string program = OperatingSystem.IsWindows() ? "cmd.exe" : "sleep";
-        var start = new System.Diagnostics.ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = true };
-        if (OperatingSystem.IsWindows())
-        {
-            start.ArgumentList.Add("/c");
-            start.ArgumentList.Add("ping -n 3 127.0.0.1 > nul");
-        }
-        else
-        {
-            start.ArgumentList.Add("5");
-        }
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe", ["/c", "ping -n 3 127.0.0.1 > nul"])
+            : new ProcessStartInfo("sleep", ["5"]);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
 
-        using var child = System.Diagnostics.Process.Start(start)!;
+        using var child = Process.Start(start)!;
         try
         {
             Assert.Equal(Environment.ProcessId, Platform.ParentId(child));

@@ -3,14 +3,21 @@ namespace Super.Launcher.Tests;
 // A two second, 128x72 video (testsrc2, H.264, a keyframe every second, no sound), small enough to keep in the code. About 10 KB.
 internal static class TestClip
 {
-    public static byte[] Bytes => Convert.FromBase64String(Base64);
-
     // Writes the clip to a file and returns its path.
     public static string WriteTo(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, Bytes);
+        File.WriteAllBytes(path, Convert.FromBase64String(Base64));
         return path;
+    }
+
+    // Skips the test on a machine without LibVLC, where no clip can be played.
+    public static void RequireLibrary()
+    {
+        if (VideoLibrary.LoadAsync().GetAwaiter().GetResult() is null)
+        {
+            Assert.Skip($"No LibVLC on this machine: {VideoLibrary.Error}");
+        }
     }
 
     private const string Base64 =

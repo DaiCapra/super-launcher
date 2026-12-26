@@ -25,24 +25,9 @@ public static class GameArguments
         arguments.AddRange(Option("--graphics", GraphicsProfile(settings.Graphics.Trim(), repoRoot)));
         arguments.AddRange(Option("--debug", settings.DebugChannels));
 
-        if (game?.Configuration(settings.ConfigurationName) is { } configuration)
-        {
-            arguments.AddRange(configuration.Arguments);
-        }
-
-        if (game?.Renderer(settings.Renderer) is { } renderer)
-        {
-            arguments.AddRange(renderer.Arguments);
-        }
-
-        foreach (var item in game?.Switches ?? [])
-        {
-            if (settings.Switches.Contains(item.Name))
-            {
-                arguments.AddRange(item.Arguments);
-            }
-        }
-
+        arguments.AddRange(game?.Configuration(settings.ConfigurationName)?.Arguments ?? []);
+        arguments.AddRange(game?.Renderer(settings.Renderer)?.Arguments ?? []);
+        arguments.AddRange(game?.Switches.Where(item => settings.Switches.Contains(item.Name)).SelectMany(item => item.Arguments) ?? []);
         arguments.AddRange(Split(settings.ExtraArgs));
         return arguments;
     }

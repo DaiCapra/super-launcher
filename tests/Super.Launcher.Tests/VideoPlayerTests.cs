@@ -1,10 +1,10 @@
 using System.Diagnostics;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 
 namespace Super.Launcher.Tests;
 
@@ -15,9 +15,9 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void OpensOnTheFirstFramePlaysSeeksAndUnloads()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
-        string clip = folder.Clip("a.mp4");
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
+        string clip = Clip(folder, "a.mp4");
         var (window, player) = HostPlayer();
         int opened = 0;
         player.Opened += (_, _) => opened++;
@@ -42,8 +42,7 @@ public sealed class VideoPlayerTests
         player.Seek(TimeSpan.FromSeconds(1.5));
         Assert.InRange(player.Position.TotalSeconds, 1.49, 1.51);
         Wait.For(() => player.FrameHash() != first, what: "a frame at the new place");
-        Thread.Sleep(700);
-        Dispatcher.UIThread.RunJobs();
+        Rest(700);
         WindowShots.Save(window, "video-after-seek");
 
         player.Stop();
@@ -51,19 +50,19 @@ public sealed class VideoPlayerTests
 
         Unload(player);
         Assert.False(player.IsOpen);
-        File.Copy(folder.Clip("b.mp4"), clip, overwrite: true);
+        File.Copy(Clip(folder, "b.mp4"), clip, overwrite: true);
         window.Close();
     }
 
     [AvaloniaFact]
     public void ADragSeeksTheNewestPositionWithoutBlockingTheUi()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
         var (window, player) = HostPlayer();
         bool opened = false;
         player.Opened += (_, _) => opened = true;
-        player.Open(folder.Clip("a.mp4"));
+        player.Open(Clip(folder, "a.mp4"));
         Wait.For(() => opened, what: "the first frame");
 
         long first = player.FrameHash();
@@ -79,11 +78,9 @@ public sealed class VideoPlayerTests
         Assert.InRange(player.Position.TotalSeconds, 1.49, 1.51);
 
         Wait.For(() => player.FrameHash() != first, what: "a frame at the new place");
-        Thread.Sleep(600);
-        Dispatcher.UIThread.RunJobs();
+        Rest(600);
         long settled = player.FrameHash();
-        Thread.Sleep(400);
-        Dispatcher.UIThread.RunJobs();
+        Rest(400);
         Assert.Equal(settled, player.FrameHash());
         Assert.InRange(player.Position.TotalSeconds, 1.49, 1.51);
         Unload(player);
@@ -93,12 +90,12 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void PlaysAgainAfterTheEnd()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
         var (window, player) = HostPlayer();
         int ended = 0;
         player.Ended += (_, _) => ended++;
-        player.Open(folder.Clip("a.mp4"));
+        player.Open(Clip(folder, "a.mp4"));
         player.Play();
         Wait.For(() => ended == 1, what: "the end");
         Assert.False(player.IsPlaying);
@@ -114,9 +111,9 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void FilesPickedQuicklyOneAfterAnotherEndOnTheLastAndAreAllReleased()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
-        var files = new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }.Select(folder.Clip).ToList();
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
+        var files = new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }.Select(name => Clip(folder, name)).ToList();
         var (window, player) = HostPlayer();
         int opened = 0;
         player.Opened += (_, _) => opened++;
@@ -127,8 +124,7 @@ public sealed class VideoPlayerTests
         }
 
         Wait.For(() => opened >= 1, what: "the last file");
-        Thread.Sleep(300);
-        Dispatcher.UIThread.RunJobs();
+        Rest(300);
         Assert.Equal(1, opened);
 
         Unload(player);
@@ -143,9 +139,9 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void UnloadingWhileOpeningLeavesNothingBehind()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
-        string clip = folder.Clip("a.mp4");
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
+        string clip = Clip(folder, "a.mp4");
         var (window, player) = HostPlayer();
         bool opened = false;
         player.Opened += (_, _) => opened = true;
@@ -161,20 +157,19 @@ public sealed class VideoPlayerTests
             Unload(player);
         }
 
-        Thread.Sleep(300);
-        Dispatcher.UIThread.RunJobs();
+        Rest(300);
         Assert.False(opened);
         Assert.False(player.IsOpen);
-        File.Copy(folder.Clip("b.mp4"), clip, overwrite: true);
+        File.Copy(Clip(folder, "b.mp4"), clip, overwrite: true);
         window.Close();
     }
 
     [AvaloniaFact]
     public void ClosingTheWindowWhilePlayingLetsGoOfTheFile()
     {
-        RequireLibrary();
-        using var folder = new Scratch();
-        string clip = folder.Clip("a.mp4");
+        TestClip.RequireLibrary();
+        using var folder = new TempFolder(mayLinger: true);
+        string clip = Clip(folder, "a.mp4");
         var (window, player) = HostPlayer();
         player.Open(clip);
         player.Play();
@@ -182,7 +177,7 @@ public sealed class VideoPlayerTests
 
         window.Close();
 
-        string other = folder.Clip("b.mp4");
+        string other = Clip(folder, "b.mp4");
         Wait.For(() =>
         {
             try
@@ -200,14 +195,14 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void WithoutALibraryTheFailureIsReported()
     {
-        using var folder = new Scratch();
+        using var folder = new TempFolder(mayLinger: true);
         var (window, player) = HostPlayer();
         var reasons = new List<string>();
         player.Failed += (_, reason) => reasons.Add(reason);
         VideoLibrary.ForcedError = "DllNotFoundException: libvlc";
         try
         {
-            player.Open(folder.Clip("a.mp4"));
+            player.Open(Clip(folder, "a.mp4"));
             Wait.For(() => reasons.Count == 1, what: "the failure");
             Assert.Contains("DllNotFoundException: libvlc", reasons[0]);
             Unload(player);
@@ -232,19 +227,19 @@ public sealed class VideoPlayerTests
     public void ThePageFallsBackToOpenWhenTheLibraryIsMissing()
     {
         using var game = new RecordingsGame();
-        string video = TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "fishing.mp4"));
+        var fishing = game.RecordedTip("fishing", "water");
         var (window, view) = RecordingsPage.Host(game);
         VideoLibrary.ForcedError = "DllNotFoundException: libvlc";
         try
         {
-            view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
-            var leaf = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
+            view.ShowEntries([fishing]);
+            var leaf = view.Leaf("fishing");
             view.Tree.SelectedItem = leaf;
             Wait.For(() => view.HintText.Contains("can't be played here"), what: "the hint");
 
             Assert.Contains("DllNotFoundException: libvlc", view.HintText);
             Assert.Contains("Open plays it", view.HintText);
-            var open = RecordingsPage.ButtonNamed(view, "Open");
+            var open = view.WithText<Button>("Open");
             Assert.True(open.IsVisible);
             Assert.True(open.IsEnabled, "Open still plays the file in the system's player");
             Assert.False(view.SeekBar.IsEnabled);
@@ -259,25 +254,19 @@ public sealed class VideoPlayerTests
             VideoLibrary.ForcedError = null;
         }
 
-        Assert.True(File.Exists(video));
+        Assert.True(File.Exists(game.PathOf(fishing.Path!)));
         window.Close();
     }
 
     [AvaloniaFact]
     public void ThePagePlaysTheVideoAndTheSeekBarMovesTheClip()
     {
-        RequireLibrary();
+        TestClip.RequireLibrary();
         using var game = new RecordingsGame();
-        TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "fishing.mp4"));
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window, 1100, 680);
-        window.RecordingsTab.IsVisible = true;
-        window.RecordingsTab.IsChecked = true;
-        var view = window.RecordingsView;
-        view.Load(game.Paths, game.Profile);
-        Wait.For(() => view.Listing.IsCompleted, what: "the list");
-        view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
-        view.Tree.SelectedItem = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
+        var fishing = game.RecordedTip("fishing", "water");
+        var (window, view) = RecordingsPage.OpenTab(game);
+        view.ShowEntries([fishing]);
+        view.Tree.SelectedItem = view.Leaf("fishing");
 
         // The video starts on its own, muted, and the controls come alive.
         Wait.For(() => view.SeekBar.IsEnabled, what: "the controls");
@@ -289,17 +278,16 @@ public sealed class VideoPlayerTests
 
         // A click on the bar moves the clip there and holds it while the button is down.
         var bar = view.SeekBar;
-        var at = global::Avalonia.VisualExtensions.TranslatePoint(bar, new global::Avalonia.Point(bar.Bounds.Width * 0.75, bar.Bounds.Height / 2), window)!.Value;
-        window.MouseDown(at, MouseButton.Left);
+        Point At(double part) => bar.TranslatePoint(new Point(bar.Bounds.Width * part, bar.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(At(0.75), MouseButton.Left);
         WindowShots.Settle();
         Assert.InRange(bar.Value, 1.2, 1.8);
         Assert.False(view.Player.IsPlaying, "the video holds still while the bar is held");
         Assert.InRange(view.Player.Position.TotalSeconds, 1.2, 1.8);
 
         // A drag to the start, then let go: it ends where the pointer was, and plays on.
-        var start = global::Avalonia.VisualExtensions.TranslatePoint(bar, new global::Avalonia.Point(bar.Bounds.Width * 0.1, bar.Bounds.Height / 2), window)!.Value;
-        window.MouseMove(start);
-        window.MouseUp(start, MouseButton.Left);
+        window.MouseMove(At(0.1));
+        window.MouseUp(At(0.1), MouseButton.Left);
         WindowShots.Settle();
         Assert.InRange(bar.Value, 0, 0.6);
         Assert.InRange(view.Player.Position.TotalSeconds, 0, 0.8);
@@ -311,34 +299,34 @@ public sealed class VideoPlayerTests
     [AvaloniaFact]
     public void SpaceAndADoubleClickControlThePlayback()
     {
-        RequireLibrary();
+        TestClip.RequireLibrary();
         using var game = new RecordingsGame();
-        TestClip.WriteTo(Path.Combine(game.Root, "out", "recordings", "tips", "fishing.mp4"));
+        var fishing = game.RecordedTip("fishing", "water");
         var (window, view) = RecordingsPage.Host(game);
-        view.ShowEntries([new RecordingEntry("fishing", "tip", "water", RecordingStatus.Passed, "", DateTimeOffset.Now, 2, "out/recordings/tips/fishing.mp4")]);
-        var leaf = (TreeViewItem)((TreeViewItem)((TreeViewItem)view.Tree.Items[0]!).Items[0]!).Items[0]!;
+        view.ShowEntries([fishing]);
+        var leaf = view.Leaf("fishing");
         view.Tree.SelectedItem = leaf;
         Wait.For(() => view.SeekBar.IsEnabled, what: "the controls");
         Assert.True(leaf.Focus());
 
         // Space pauses what plays, and plays what is paused; the keys act on the tree's row.
         Assert.True(view.Player.IsPlaying);
-        window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
         Assert.False(view.Player.IsPlaying);
-        window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
         Assert.True(view.Player.IsPlaying);
 
         // Left steps back a second, Shift+Left a frame, which pauses.
-        window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
         view.SeekBar.Value = 1.5;
-        window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
         Assert.InRange(view.SeekBar.Value, 0.49, 0.51);
-        window.KeyPress(Key.Right, RawInputModifiers.Shift, PhysicalKey.ArrowRight, null);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
         Assert.InRange(view.SeekBar.Value, 0.52, 0.54);
         Assert.False(view.Player.IsPlaying);
 
         // A double click on the row plays it.
-        var at = global::Avalonia.VisualExtensions.TranslatePoint(leaf, new global::Avalonia.Point(60, 10), window)!.Value;
+        var at = leaf.TranslatePoint(new Point(60, 10), window)!.Value;
         window.MouseDown(at, MouseButton.Left);
         window.MouseUp(at, MouseButton.Left);
         window.MouseDown(at, MouseButton.Left);
@@ -352,10 +340,7 @@ public sealed class VideoPlayerTests
     private static (Window Window, VideoPlayer Player) HostPlayer()
     {
         var player = new VideoPlayer { Width = 320, Height = 180 };
-        var window = new Window { Content = player, Width = 360, Height = 220 };
-        window.Show();
-        WindowShots.Settle();
-        return (window, player);
+        return (Ui.Show(player, 360, 220), player);
     }
 
     // Lets go of the file, pumping the UI thread meanwhile as the app does.
@@ -366,31 +351,12 @@ public sealed class VideoPlayerTests
         Assert.True(unloaded.IsCompletedSuccessfully);
     }
 
-    private static void RequireLibrary()
+    private static string Clip(TempFolder folder, string name) => TestClip.WriteTo(folder.PathOf(name));
+
+    // Lets the player work for a moment, and what it asks of the UI thread run.
+    private static void Rest(int milliseconds)
     {
-        if (VideoLibrary.LoadAsync().GetAwaiter().GetResult() is null)
-        {
-            Assert.Skip($"No LibVLC on this machine: {VideoLibrary.Error}");
-        }
-    }
-
-    // Files in a temporary folder.
-    private sealed class Scratch : IDisposable
-    {
-        private readonly string _folder = Path.Combine(Path.GetTempPath(), "super-launcher-video-" + Guid.NewGuid());
-
-        public string Clip(string name) => TestClip.WriteTo(Path.Combine(_folder, name));
-
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(_folder, recursive: true);
-            }
-            catch (IOException)
-            {
-                // A player may still be going down; the temp folder is cleaned up eventually.
-            }
-        }
+        Thread.Sleep(milliseconds);
+        Dispatcher.UIThread.RunJobs();
     }
 }

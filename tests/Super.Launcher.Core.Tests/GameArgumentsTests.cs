@@ -2,6 +2,15 @@ namespace Super.Launcher.Tests;
 
 public class GameArgumentsTests
 {
+    private static readonly LaunchConfiguration Lake = new() { Name = "Lake", Arguments = ["--scenario", "lake"] };
+
+    private static readonly GameProfile WithStarts = new()
+    {
+        Name = "Game",
+        GameProject = "src/Game.csproj",
+        Starts = new GameStarts { Normal = ["--menu"], QuickStart = [], Quickload = ["--quickload"] },
+    };
+
     [Fact]
     public void Defaults_Give_No_Arguments()
     {
@@ -27,9 +36,9 @@ public class GameArgumentsTests
     public void Profile_File_Resolves_From_Repo()
     {
         var settings = new LaunchSettings { Graphics = "data/ultra-medium-probes.json" };
-        var root = System.IO.Path.GetTempPath();
-        Assert.Equal(["--graphics", System.IO.Path.Combine(root, "data", "ultra-medium-probes.json")],
-            GameArguments.For(settings, root));
+        string root = Path.GetTempPath();
+
+        Assert.Equal(["--graphics", Path.Combine(root, "data", "ultra-medium-probes.json")], GameArguments.For(settings, root));
     }
 
     [Fact]
@@ -43,7 +52,7 @@ public class GameArgumentsTests
     [Fact]
     public void Picked_Configuration_Arguments_Come_Before_Extra_Arguments()
     {
-        var game = new GameProfile { Configurations = [new LaunchConfiguration { Name = "Lake", Arguments = ["--scenario", "lake"] }] };
+        var game = new GameProfile { Configurations = [Lake] };
         var settings = new LaunchSettings { Seed = "1", ConfigurationName = "Lake", ExtraArgs = "--stats" };
 
         Assert.Equal(["--seed", "1", "--scenario", "lake", "--stats"], GameArguments.For(settings, null, game));
@@ -54,7 +63,7 @@ public class GameArgumentsTests
     {
         var game = new GameProfile
         {
-            Configurations = [new LaunchConfiguration { Name = "Lake", Arguments = ["--scenario", "lake"] }],
+            Configurations = [Lake],
             Switches =
             [
                 new LaunchSwitch { Name = "Stats", Arguments = ["--stats"] },
@@ -92,7 +101,7 @@ public class GameArgumentsTests
     [InlineData("Gone")]
     public void No_Or_Unknown_Configuration_Adds_Nothing(string name)
     {
-        var game = new GameProfile { Configurations = [new LaunchConfiguration { Name = "Lake", Arguments = ["--scenario", "lake"] }] };
+        var game = new GameProfile { Configurations = [Lake] };
 
         Assert.Empty(GameArguments.For(new LaunchSettings { ConfigurationName = name }, null, game));
     }
@@ -109,31 +118,14 @@ public class GameArgumentsTests
         Assert.Equal("grid", settings.DebugChannels);
     }
 
-    [Fact]
-    public void Split_Keeps_Quoted_Parts()
+    [Theory]
+    [InlineData(@"--screenshot ""C:\a b\shot.png""  --ticks 10", new[] { "--screenshot", @"C:\a b\shot.png", "--ticks", "10" })]
+    [InlineData(@"--x """"", new[] { "--x", "" })]
+    [InlineData("   ", new string[0])]
+    public void Split_Keeps_Quoted_Parts_And_Empty_Quotes(string text, string[] expected)
     {
-        Assert.Equal(["--screenshot", @"C:\a b\shot.png", "--ticks", "10"],
-            GameArguments.Split(@"--screenshot ""C:\a b\shot.png""  --ticks 10"));
+        Assert.Equal(expected, GameArguments.Split(text));
     }
-
-    [Fact]
-    public void Split_Keeps_Empty_Quotes()
-    {
-        Assert.Equal(["--x", ""], GameArguments.Split(@"--x """""));
-    }
-
-    [Fact]
-    public void Split_Of_Blank_Is_Empty()
-    {
-        Assert.Empty(GameArguments.Split("   "));
-    }
-
-    private static readonly GameProfile WithStarts = new()
-    {
-        Name = "Game",
-        GameProject = "src/Game.csproj",
-        Starts = new GameStarts { Normal = ["--menu"], QuickStart = [], Quickload = ["--quickload"] },
-    };
 
     [Theory]
     [InlineData(StartKind.Normal, "--menu")]
@@ -165,7 +157,7 @@ public class GameArgumentsTests
     [Fact]
     public void Starts_Load_From_Launcher_Json()
     {
-        var starts = TestGame.Load("""{ "name": "Game", "gameProject": "src/Game.csproj", "starts": { "quickStart": [], "quickload": ["--quickload"] } }""").Starts!;
+        var starts = TestGame.LoadWith(""" "starts": { "quickStart": [], "quickload": ["--quickload"] } """).Starts!;
 
         Assert.False(starts.Has(StartKind.Normal));
         Assert.True(starts.Has(StartKind.QuickStart));

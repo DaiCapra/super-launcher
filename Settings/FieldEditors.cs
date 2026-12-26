@@ -12,12 +12,19 @@ using Avalonia.Threading;
 
 namespace Super.Launcher;
 
-// The form's editors, one per kind of value. Each shows the value through row.ShowsWith and writes it through Commit.
-internal sealed partial class SettingsForm
+// A form's editors, one per kind of value. Each shows the value through row.ShowsWith and writes it through commit.
+internal sealed class FieldEditors(SettingsProfile profile, Func<string, JsonNode?> get, Action<FieldRow, JsonNode?> commit, Control resources)
 {
+    private const string NumberTip = "Replace the value with *2 to double it, then press Enter or Tab.";
+
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
-    private Control MakeEditor(FieldRow row, JsonNode? shape)
+    private readonly IBrush _error = resources.ThemeBrush("ErrorBrush");
+
+    // One for every swatch of the form.
+    public ColorPicker Picker { get; } = new(resources);
+
+    public Control Make(FieldRow row, JsonNode? shape)
     {
         if (SettingsDocument.IsColor(shape))
         {
@@ -38,13 +45,13 @@ internal sealed partial class SettingsForm
         {
             JsonValueKind.True or JsonValueKind.False => BoolEditor(row),
             JsonValueKind.Number => NumberEditor(row),
-            JsonValueKind.String when _profile.ChoicesFor(row.Path) is { } choices => ChoiceEditor(row, choices),
+            JsonValueKind.String when profile.ChoicesFor(row.Path) is { } choices => ChoiceEditor(row, choices),
             JsonValueKind.String => StringEditor(row),
             _ => JsonEditor(row),
         };
     }
 
-    private string Text(string path) => _get(path) is JsonValue value && value.TryGetValue(out string? text) ? text : "";
+    private string Text(string path) => get(path).AsText() ?? "";
 
     private CheckBox BoolEditor(FieldRow row)
     {
@@ -53,41 +60,41 @@ internal sealed partial class SettingsForm
         {
             if (box.IsChecked is { } on)
             {
-                Commit(row, JsonValue.Create(on));
+                commit(row, JsonValue.Create(on));
             }
         };
         row.IsToggle = true;
-        row.ShowsWith(() => box.IsChecked = IsOn(row.Path));
+        row.ShowsWith(() => box.IsChecked = get(row.Path).IsTrue());
         return box;
     }
 
     private TextBox NumberEditor(FieldRow row)
     {
-        var box = NumberBox(140, () => _get(row.Path), (editor, value) => Commit(row, editor, value));
-        row.ShowsWith(() => box.Text = _get(row.Path)?.ToJsonString() ?? "");
+        var box = NumberBox(140, () => get(row.Path), (editor, value) => CommitText(row, editor, value));
+        row.ShowsWith(() => box.Text = get(row.Path)?.ToJsonString() ?? "");
         return box;
     }
 
-    private TextBox NumberBox(double width, Func<JsonNode?> current, Action<TextBox, JsonNode?> commit)
+    // A box for a number. typed gets the number, or null when the text isn't one.
+    private TextBox NumberBox(double width, Func<JsonNode?> current, Action<TextBox, JsonNode?> typed)
     {
-        const string tip = "Replace the value with *2 to double it, then press Enter or Tab.";
         var box = new TextBox { Width = width, HorizontalAlignment = HorizontalAlignment.Left };
-        ToolTip.SetTip(box, tip);
+        ToolTip.SetTip(box, NumberTip);
         box.WhenTextChanges(() =>
         {
             string text = box.Text ?? "";
             if (text.TrimStart().StartsWith('*'))
             {
-                Mark(box, true);
-                ToolTip.SetTip(box, tip);
+                box.MarkValid(true, _error);
+                ToolTip.SetTip(box, NumberTip);
                 return;
             }
 
             var value = SettingsDocument.Number(text, current());
-            commit(box, value);
+            typed(box, value);
             if (value is not null)
             {
-                ToolTip.SetTip(box, tip);
+                ToolTip.SetTip(box, NumberTip);
             }
         });
 
@@ -99,15 +106,16 @@ internal sealed partial class SettingsForm
                 return false;
             }
 
-            var value = SettingsDocument.MultiplyNumber(text[1..], current());
-            if (value is null)
+            if (SettingsDocument.MultiplyNumber(text[1..], current()) is { } value)
             {
-                commit(box, null);
-                return true;
+                box.Text = value.ToJsonString();
+                box.CaretIndex = box.Text.Length;
+            }
+            else
+            {
+                typed(box, null);
             }
 
-            box.Text = value.ToJsonString();
-            box.CaretIndex = box.Text.Length;
             return true;
         }
 
@@ -130,7 +138,7 @@ internal sealed partial class SettingsForm
         {
             if (box.SelectedItem is string choice)
             {
-                Commit(row, JsonValue.Create(choice));
+                commit(row, JsonValue.Create(choice));
             }
         };
         row.ShowsWith(() =>
@@ -145,7 +153,7 @@ internal sealed partial class SettingsForm
     private TextBox StringEditor(FieldRow row)
     {
         var box = new TextBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
-        box.WhenTextChanges(() => Commit(row, JsonValue.Create(box.Text ?? "")));
+        box.WhenTextChanges(() => commit(row, JsonValue.Create(box.Text ?? "")));
         row.ShowsWith(() => box.Text = Text(row.Path));
         return box;
     }
@@ -160,7 +168,7 @@ internal sealed partial class SettingsForm
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             MaxHeight = 220,
-            FontFamily = _resources.ThemeFont("MonoFont"),
+            FontFamily = resources.ThemeFont("MonoFont"),
             FontWeight = Theme.MonoWeight,
             FontSize = 12,
         };
@@ -168,9 +176,9 @@ internal sealed partial class SettingsForm
         box.WhenTextChanges(() =>
         {
             string text = box.Text ?? "";
-            Commit(row, box, ParseJson(text), allowNull: text.Trim() == "null");
+            CommitText(row, box, ParseJson(text), allowNull: text.Trim() == "null");
         });
-        row.ShowsWith(() => box.Text = _get(row.Path)?.ToJsonString(Indented) ?? "null");
+        row.ShowsWith(() => box.Text = get(row.Path)?.ToJsonString(Indented) ?? "null");
         return box;
     }
 
@@ -187,19 +195,19 @@ internal sealed partial class SettingsForm
                 Text = "XYZW"[i].ToString(),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(i == 0 ? 0 : 12, 0, 6, 0),
-                Foreground = Brush("SecondaryTextBrush"),
+                Foreground = resources.ThemeBrush("SecondaryTextBrush"),
             });
-            var box = NumberBox(64, () => _get(row.Path) is JsonArray values && index < values.Count ? values[index] : null,
+            var box = NumberBox(64, () => get(row.Path) is JsonArray values && index < values.Count ? values[index] : null,
                 (editor, number) =>
                 {
                     if (number is null)
                     {
-                        Commit(row, editor, null);
+                        CommitText(row, editor, null);
                     }
-                    else if (_get(row.Path)?.DeepClone() is JsonArray values && index < values.Count)
+                    else if (get(row.Path)?.DeepClone() is JsonArray values && index < values.Count)
                     {
                         values[index] = number;
-                        Commit(row, editor, values);
+                        CommitText(row, editor, values);
                     }
                 });
             boxes[i] = box;
@@ -208,7 +216,7 @@ internal sealed partial class SettingsForm
 
         row.ShowsWith(() =>
         {
-            var values = _get(row.Path) as JsonArray;
+            var values = get(row.Path) as JsonArray;
             for (int i = 0; i < count; i++)
             {
                 boxes[i].Text = values is not null && i < values.Count ? values[i]?.ToJsonString() ?? "" : "";
@@ -223,10 +231,10 @@ internal sealed partial class SettingsForm
         var holder = new ContentControl { HorizontalAlignment = HorizontalAlignment.Left };
         row.ShowsWith(() =>
         {
-            _picker.Close();
-            holder.Content = Swatch(_get(row.Path) as JsonObject, swatch =>
+            Picker.Close();
+            holder.Content = Swatch(get(row.Path) as JsonObject, swatch =>
             {
-                if (_get(row.Path) is JsonObject color)
+                if (get(row.Path) is JsonObject color)
                 {
                     Pick(row, swatch, color, picked => picked);
                 }
@@ -239,7 +247,7 @@ internal sealed partial class SettingsForm
     private WrapPanel PaletteEditor(FieldRow row)
     {
         var panel = new WrapPanel { MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left };
-        JsonArray Colors() => _get(row.Path)?.DeepClone() as JsonArray ?? [];
+        JsonArray Colors() => get(row.Path)?.DeepClone() as JsonArray ?? [];
 
         // A copy of the palette, changed by edit.
         JsonArray Edited(Action<JsonArray> edit)
@@ -251,21 +259,22 @@ internal sealed partial class SettingsForm
 
         void PickAt(Border swatch, int index)
         {
-            if (Colors() is not { } colors || index >= colors.Count || colors[index] is not JsonObject color)
+            var colors = Colors();
+            if (index >= colors.Count || colors[index] is not JsonObject color)
             {
                 return;
             }
 
             Pick(row, swatch, color, picked => Edited(edited => edited[index] = picked), colors.Count < 2 ? null : () =>
             {
-                Commit(row, Edited(edited => edited.RemoveAt(index)));
+                commit(row, Edited(edited => edited.RemoveAt(index)));
                 row.Refresh();
             });
         }
 
         row.ShowsWith(() =>
         {
-            _picker.Close();
+            Picker.Close();
             panel.Children.Clear();
             var colors = Colors();
             for (int i = 0; i < colors.Count; i++)
@@ -281,7 +290,7 @@ internal sealed partial class SettingsForm
             add.Click += (_, _) =>
             {
                 var added = Edited(edited => edited.Add(edited.Count > 0 ? edited[^1]?.DeepClone() : JsonNode.Parse("""{ "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }""")));
-                Commit(row, added);
+                commit(row, added);
                 row.Refresh();
 
                 // The new swatch needs its place before the popup can hang from it.
@@ -302,9 +311,9 @@ internal sealed partial class SettingsForm
     // Opens the picker on swatch: each colour picked is written as value makes it into the field's value. The swatch
     // stays, since the picker hangs from it.
     private void Pick(FieldRow row, Border swatch, JsonObject color, Func<JsonObject, JsonNode> value, Action? removed = null) =>
-        _picker.Open(swatch, color, picked =>
+        Picker.Open(swatch, color, picked =>
         {
-            Commit(row, value(picked));
+            commit(row, value(picked));
             Show(swatch, picked);
         }, removed);
 
@@ -317,18 +326,11 @@ internal sealed partial class SettingsForm
             Height = 22,
             CornerRadius = new CornerRadius(3),
             BorderThickness = new Thickness(1),
-            BorderBrush = Brush("FieldBorderBrush"),
+            BorderBrush = resources.ThemeBrush("FieldBorderBrush"),
             Margin = new Thickness(0, 2, 6, 2),
-            Cursor = new Cursor(StandardCursorType.Hand),
         };
         Show(swatch, color);
-        swatch.PointerReleased += (_, e) =>
-        {
-            if (e.InitialPressMouseButton == MouseButton.Left)
-            {
-                clicked(swatch);
-            }
-        };
+        swatch.WhenClicked(() => clicked(swatch));
         return swatch;
     }
 
@@ -336,6 +338,18 @@ internal sealed partial class SettingsForm
     {
         swatch.Background = ColorPicker.Brush(color);
         ToolTip.SetTip(swatch, ColorPicker.Hex(color));
+    }
+
+    // Typed text: invalid text marks the box and isn't written.
+    private void CommitText(FieldRow row, TextBox box, JsonNode? value, bool allowNull = false)
+    {
+        bool valid = value is not null || allowNull;
+        box.MarkValid(valid, _error);
+        ToolTip.SetTip(box, valid ? null : "Not a valid value: it isn't saved.");
+        if (valid)
+        {
+            commit(row, value);
+        }
     }
 
     private static JsonNode? ParseJson(string text)

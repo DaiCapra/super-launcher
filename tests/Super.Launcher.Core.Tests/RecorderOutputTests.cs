@@ -1,6 +1,3 @@
-using System.IO;
-using Xunit;
-
 using static Super.Launcher.Tests.TestPaths;
 
 namespace Super.Launcher.Tests;
@@ -12,15 +9,18 @@ public class RecorderOutputTests
     [Fact]
     public void An_Empty_Folder_Is_The_Games_Own()
     {
-        Assert.Equal(P(@"C:\game\out\play"), RecorderOutput.Folder("  ", P(@"C:\game"), P(@"C:\game\out\play")));
+        Assert.Equal(P(@"C:\game\out\play"), Folder("  "));
     }
 
     [Fact]
     public void A_Relative_Folder_Starts_At_The_Repo_And_A_Full_One_Stays()
     {
-        Assert.Equal(P(@"C:\game\videos"), RecorderOutput.Folder("videos", P(@"C:\game"), P(@"C:\game\out\play")));
-        Assert.Equal(P(@"D:\clips"), RecorderOutput.Folder(P(@"D:\clips"), P(@"C:\game"), P(@"C:\game\out\play")));
+        Assert.Equal(P(@"C:\game\videos"), Folder("videos"));
+        Assert.Equal(P(@"D:\clips"), Folder(P(@"D:\clips")));
     }
+
+    // The folder for what was typed, in the game at C:\game.
+    private static string Folder(string typed) => RecorderOutput.Folder(typed, P(@"C:\game"), P(@"C:\game\out\play"));
 
     [Fact]
     public void A_Name_Fills_In_The_Date_The_Time_And_The_Game()

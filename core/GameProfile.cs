@@ -17,7 +17,7 @@ public sealed class GameProfile
         Converters = { new JsonStringEnumConverter() },
     };
 
-    // Shown in the title bar and used for the settings folder, the dist folder and the zip name.
+    // Shown in the title bar and used for the settings folder, and the dist folder.
     public string Name { get; set; } = "";
 
     // The csproj of the game exe, such as "src/Trains.Super.csproj".
@@ -35,13 +35,16 @@ public sealed class GameProfile
     // Folders besides the game's and the library's whose files make the game need a rebuild, such as "data".
     public string[] SourceFolders { get; set; } = [];
 
+    // Folders inside those that no build reads, such as "assets/downloads". Their files are never looked at.
+    public string[] SourceExcludes { get; set; } = [];
+
     // The Super checkout. A change in it forces a full build. "" for none.
     public string EngineFolder { get; set; } = "../super";
 
     // Files whose change forces a full build. Defaults to Directory.Build.props and the two projects.
     public string[]? ProjectFiles { get; set; }
 
-    // False to always run a full dotnet build on Play. For games whose dependencies a fast build (--no-dependencies) would leave stale.
+    // False to always run a full dotnet build on Play. For games whose dependencies a fast build, which builds no references, would leave stale.
     public bool FastBuild { get; set; } = true;
 
     // An MSBuild property set to true to skip the content cook (a fast build). Null when the game has none.
@@ -83,8 +86,8 @@ public sealed class GameProfile
 
     public string TargetFramework { get; set; } = "net10.0";
 
-    // The game's arguments for the smoke test of the published exe. {dist} is the dist folder.
-    public string[] SmokeArguments { get; set; } = ["--seed", "1", "--size", "640x360", "--screenshot", "{dist}/smoke.png"];
+    // The game's arguments for the smoke test of the published exe. {dist} is the dist folder, {temp} the system's temp folder.
+    public string[] SmokeArguments { get; set; } = ["--seed", "1", "--size", "640x360", "--screenshot", "{temp}/super-launcher-smoke.png"];
 
     // Every library csproj in build order: LibraryProject first, then LibraryProjects.
     [JsonIgnore]
@@ -124,10 +127,7 @@ public sealed class GameProfile
                 throw new JsonException($"{file}: every settings tab needs a \"name\" and a \"file\".");
             }
 
-            if (Twice(settings.Tabs.Select(tab => tab.Name)) is { } tabName)
-            {
-                throw new JsonException($"{file}: two settings tabs are named \"{tabName}\".");
-            }
+            CheckNames(file, "settings tab", settings.Tabs.Select(tab => tab.Name));
         }
 
         if (profile.Recordings is { } recordings && string.IsNullOrWhiteSpace(recordings.Script))
@@ -138,6 +138,7 @@ public sealed class GameProfile
         return profile;
     }
 
+    // Every item needs a name, and one of its own.
     private static void CheckNames(string file, string kind, IEnumerable<string> names, string? plural = null)
     {
         string[] all = [.. names];
@@ -146,12 +147,9 @@ public sealed class GameProfile
             throw new JsonException($"{file}: every {kind} needs a \"name\".");
         }
 
-        if (Twice(all) is { } name)
+        if (all.GroupBy(name => name).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
-            throw new JsonException($"{file}: two {plural ?? kind + "s"} are named \"{name}\".");
+            throw new JsonException($"{file}: two {plural ?? kind + "s"} are named \"{twice.Key}\".");
         }
     }
-
-    // The first name that appears more than once, or null.
-    private static string? Twice(IEnumerable<string> names) => names.GroupBy(name => name).FirstOrDefault(group => group.Count() > 1)?.Key;
 }

@@ -20,7 +20,7 @@
     </Window.Resources>
 
     <Window.Styles>
-        <!-- Caption buttons are flat and have a template of their own, apart from the App.axaml Button. -->
+        <!-- Caption buttons are flat and have a template of their own, apart from the Styles/Buttons.axaml Button. -->
         <Style Selector="Button.CaptionButton">
             <Setter Property="Width" Value="46" />
             <Setter Property="Height" Value="32" />
@@ -129,20 +129,20 @@
             <DockPanel Margin="8,0,0,0" HorizontalAlignment="Left">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <RadioButton x:Name="PlayTab" Content="Play" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsChecked="True" IsCheckedChanged="OnTabChanged" />
+                                 GroupName="Tab" Height="32" IsChecked="True" />
                     <RadioButton x:Name="GameTab" Content="Game" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged" />
+                                 GroupName="Tab" Height="32" />
                     <RadioButton x:Name="SettingsTab" Content="Settings" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 GroupName="Tab" Height="32"
                                  IsVisible="False" ToolTip.Tip="The game's settings files, from launcher.json" />
                     <RadioButton x:Name="RecordingsTab" Content="Recordings" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 GroupName="Tab" Height="32"
                                  IsVisible="False" ToolTip.Tip="The game's recordings, from launcher.json" />
                     <RadioButton x:Name="RecorderTab" Content="Recorder" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged"
+                                 GroupName="Tab" Height="32"
                                  IsVisible="False" ToolTip.Tip="Where and how the Record button saves videos of the running game" />
                     <RadioButton x:Name="OptionsTab" Content="Options" Classes="TabButton"
-                                 GroupName="Tab" Height="32" IsCheckedChanged="OnTabChanged" />
+                                 GroupName="Tab" Height="32" />
                 </StackPanel>
                 <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                     <Path Width="24" Height="24" Data="{StaticResource RocketIcon}" StrokeThickness="2" Stroke="{DynamicResource AccentBrush}"

@@ -1,11 +1,10 @@
 using System.Diagnostics;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Threading;
+using Avalonia.Media.TextFormatting;
 
 namespace Super.Launcher.Tests;
 
@@ -31,19 +30,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     {
         var form = new LaunchForm { EmbedSupported = embedSupported };
         form.Load(Profile());
-        var window = new Window { Content = form, Width = 420, Height = 700 };
-        window.Show();
-        WindowShots.Settle();
-        return (window, form);
-    }
-
-    private static LogPanel Panel(out Window window)
-    {
-        var panel = new LogPanel();
-        window = new Window { Content = panel, Width = 600, Height = 300 };
-        window.Show();
-        WindowShots.Settle();
-        return panel;
+        return (Ui.Show(form, 420, 700), form);
     }
 
     [AvaloniaFact]
@@ -194,7 +181,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         search.Text = "des";
         WindowShots.Settle();
         search.Focus();
-        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         WindowShots.Settle();
 
         Assert.False(form.ConfigurationBox.IsDropDownOpen);
@@ -237,23 +224,17 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         window.Close();
     }
 
-    private static void Settle(LauncherLog log)
-    {
-        log.Flush();
-        WindowShots.Settle();
-    }
-
     [AvaloniaFact]
     public void TheLogShowsLinesWithTheirCountsAndFilters()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
         log.Add("plain");
         log.Add("careful", LogKind.Warning);
         log.Add("broken", LogKind.Error);
         log.Add("step", LogKind.Step);
         log.Add("done", LogKind.Success);
-        Settle(log);
+        log.Settle();
 
         Assert.Equal("plain\ncareful\nbroken\nstep\ndone", panel.Box.Text);
         Assert.Equal("3", panel.InfoCount.Text);
@@ -272,7 +253,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
 
         log.Add("later warning", LogKind.Warning);
         log.Add("later error", LogKind.Error);
-        Settle(log);
+        log.Settle();
         Assert.Equal("broken\nlater error", panel.Box.Text);
         Assert.Equal("2", panel.WarningsCount.Text);
 
@@ -286,14 +267,14 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void TheLogColoursEachKindOfLine()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
         log.Add("plain");
         log.Add("careful", LogKind.Warning);
         log.Add("broken", LogKind.Error);
         log.Add("step", LogKind.Step);
         log.Add("done", LogKind.Success);
-        Settle(log);
+        log.Settle();
 
         Assert.Equal([LogKind.Output, LogKind.Warning, LogKind.Error, LogKind.Step, LogKind.Success], log.ShownKinds);
         Assert.Null(log.BrushFor(LogKind.Output));
@@ -305,24 +286,26 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         // Drawn: the visual lines carry the colours.
         var lines = panel.Box.TextArea.TextView.VisualLines;
         Assert.Equal(5, lines.Count);
-        Assert.Equal(((ISolidColorBrush)panel.Box.ThemeBrush("ErrorBrush")).Color, ForegroundOf(lines[2]));
-        Assert.Equal(((ISolidColorBrush)panel.Box.ThemeBrush("WarningBrush")).Color, ForegroundOf(lines[1]));
-        Assert.Equal(((ISolidColorBrush)panel.Box.ThemeBrush("SuccessBrush")).Color, ForegroundOf(lines[4]));
-        Assert.Equal(((ISolidColorBrush)panel.Box.ThemeBrush("TextBrush")).Color, ForegroundOf(lines[0]));
+        Assert.Equal(Ui.ColorOf(panel.Box.ThemeBrush("ErrorBrush")), ForegroundOf(lines[2]));
+        Assert.Equal(Ui.ColorOf(panel.Box.ThemeBrush("WarningBrush")), ForegroundOf(lines[1]));
+        Assert.Equal(Ui.ColorOf(panel.Box.ThemeBrush("SuccessBrush")), ForegroundOf(lines[4]));
+        Assert.Equal(Ui.ColorOf(panel.Box.ThemeBrush("TextBrush")), ForegroundOf(lines[0]));
         WindowShots.Save(window, "play-log");
         window.Close();
     }
 
+    private static string Line(LogPanel panel, Index index) => panel.Box.Document.GetText(panel.Box.Document.Lines[index]);
+
     private static Color ForegroundOf(AvaloniaEdit.Rendering.VisualLine line)
     {
-        var run = line.TextLines[0].TextRuns.OfType<global::Avalonia.Media.TextFormatting.ShapedTextRun>().First();
-        return ((ISolidColorBrush)run.Properties!.ForegroundBrush!).Color;
+        var run = line.TextLines[0].TextRuns.OfType<ShapedTextRun>().First();
+        return Ui.ColorOf(run.Properties!.ForegroundBrush);
     }
 
     [AvaloniaFact]
     public void TheLogKeepsTheNewestLinesOnly()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
         for (int i = 0; i < 3500; i++)
         {
@@ -334,11 +317,11 @@ public sealed class PlayTabTests(ITestOutputHelper output)
             log.Flush();
         }
 
-        Settle(log);
+        log.Settle();
         Assert.Equal(3000, panel.Box.Document.LineCount);
         Assert.Equal(3000, log.ShownKinds.Count);
-        Assert.Equal("line 500", panel.Box.Document.GetText(panel.Box.Document.Lines[0]));
-        Assert.Equal("line 3499", panel.Box.Document.GetText(panel.Box.Document.Lines[^1]));
+        Assert.Equal("line 500", Line(panel, 0));
+        Assert.Equal("line 3499", Line(panel, ^1));
         // Counts follow the trimmed history: warnings are every tenth line from 500 on.
         Assert.Equal("300", panel.WarningsCount.Text);
         Assert.Equal("2700", panel.InfoCount.Text);
@@ -348,39 +331,31 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void ALongLineIsCutAndALineBreakInsideOneStaysOneLine()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         panel.Log.Add(new string('x', 5000));
         panel.Log.Add("a\r\nb\nc");
-        Settle(panel.Log);
+        panel.Log.Settle();
 
         Assert.Equal(2, panel.Box.Document.LineCount);
-        Assert.Equal(4001, panel.Box.Document.GetText(panel.Box.Document.Lines[0]).Length);
-        Assert.EndsWith("…", panel.Box.Document.GetText(panel.Box.Document.Lines[0]));
-        Assert.Equal("a b c", panel.Box.Document.GetText(panel.Box.Document.Lines[1]));
+        Assert.Equal(4001, Line(panel, 0).Length);
+        Assert.EndsWith("…", Line(panel, 0));
+        Assert.Equal("a b c", Line(panel, 1));
         window.Close();
     }
 
     [AvaloniaFact]
     public void TheLogFollowsTheEndOnlyWhenAlreadyThere()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
-        for (int i = 0; i < 200; i++)
-        {
-            log.Add("line " + i);
-        }
-
-        Settle(log);
+        log.AddLines("line", 200);
+        log.Settle();
         Assert.True(panel.IsAtEnd());
         Assert.True(panel.Box.VerticalOffset > 0);
 
         // At the end: new lines keep it there.
-        for (int i = 0; i < 50; i++)
-        {
-            log.Add("more " + i);
-        }
-
-        Settle(log);
+        log.AddLines("more", 50);
+        log.Settle();
         Assert.True(panel.IsAtEnd());
 
         // Scrolled up: new lines leave the view where it is.
@@ -388,12 +363,8 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         WindowShots.Settle();
         Assert.False(panel.IsAtEnd());
         double offset = panel.VerticalOffset;
-        for (int i = 0; i < 50; i++)
-        {
-            log.Add("again " + i);
-        }
-
-        Settle(log);
+        log.AddLines("again", 50);
+        log.Settle();
         Assert.False(panel.IsAtEnd());
         Assert.Equal(offset, panel.VerticalOffset, 1);
 
@@ -410,10 +381,10 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void ShowErrorsTurnsTheErrorFilterOn()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         panel.ErrorsFilter.IsChecked = false;
         panel.Log.Add("broken", LogKind.Error);
-        Settle(panel.Log);
+        panel.Log.Settle();
         Assert.Equal("", panel.Box.Text);
         Assert.Equal("1", panel.ErrorsCount.Text);
 
@@ -427,22 +398,22 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void ClearAndRestartEmptyTheLogAndRestartShowsTheLockHintAgain()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
         log.AddOutput("x.cs: warning MSB3021: cannot copy");
         log.AddOutput("again MSB3027");
-        Settle(log);
+        log.Settle();
         // The line, its warning kind and one hint, once.
         Assert.Equal(3, panel.Box.Document.LineCount);
 
         log.Restart();
         log.AddOutput("MSB3021 once more");
-        Settle(log);
+        log.Settle();
         Assert.Equal(2, panel.Box.Document.LineCount);
         Assert.Equal("1", panel.WarningsCount.Text);
 
         log.Clear();
-        Settle(log);
+        log.Settle();
         Assert.Equal("", panel.Box.Text);
         Assert.Equal("0", panel.InfoCount.Text);
         window.Close();
@@ -451,7 +422,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void EchoSeesEveryLineAndTheConsoleGetsThemWhenAsked()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var echoed = new List<string>();
         panel.Log.Echo = echoed.Add;
         var original = Console.Out;
@@ -476,27 +447,25 @@ public sealed class PlayTabTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void TheLogSelectsAcrossLinesAndCopiesWithCtrlA()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         panel.Log.Add("one");
         panel.Log.Add("two", LogKind.Error);
-        Settle(panel.Log);
+        panel.Log.Settle();
 
-        Assert.Equal(TextWrapping.Wrap, TextWrappingOf(panel));
+        Assert.True(panel.Box.WordWrap);
         Assert.True(panel.Box.IsReadOnly);
         panel.Box.TextArea.Focus();
-        window.KeyPress(Key.A, WindowShots.CommandKey, PhysicalKey.A, "a");
+        window.KeyPressQwerty(PhysicalKey.A, WindowShots.CommandKey);
         WindowShots.Settle();
         Assert.Equal("one" + Environment.NewLine + "two", panel.Box.SelectedText.Replace("\n", Environment.NewLine));
-        Assert.Equal(Colors.Transparent, ((ISolidColorBrush)panel.Box.TextArea.Caret.CaretBrush!).Color);
+        Assert.Equal(Colors.Transparent, Ui.ColorOf(panel.Box.TextArea.Caret.CaretBrush));
         window.Close();
     }
-
-    private static TextWrapping TextWrappingOf(LogPanel panel) => panel.Box.WordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
     [AvaloniaFact]
     public void TwentyThousandLinesStayResponsiveAndAppendingDoesNotSlowDown()
     {
-        var panel = Panel(out var window);
+        var (window, panel) = LogPage.Host();
         var log = panel.Log;
         var write = Stopwatch.StartNew();
         for (int i = 0; i < 20_000; i++)
@@ -534,7 +503,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
 
         Assert.Equal(3000, panel.Box.Document.LineCount);
         Assert.Equal("[19999] some build output that is long enough to look like a real line of compiler chatter",
-            panel.Box.Document.GetText(panel.Box.Document.Lines[^1]));
+            Line(panel, ^1));
         Assert.True(panel.IsAtEnd());
         Assert.True(last < Math.Max(first * 3, 20), $"Flushing slowed down: {first:F2} ms then {last:F2} ms.");
         Assert.True(flushes.Max() < 250, $"A flush took {flushes.Max():F0} ms.");
@@ -578,8 +547,7 @@ public sealed class PlayTabTests(ITestOutputHelper output)
         var spinner = new StepSpinner();
         var time = new TextBlock();
         var host = new StackPanel { Children = { spinner, time } };
-        var window = new Window { Content = host, Width = 300, Height = 100 };
-        window.Show();
+        var window = Ui.Show(host, 300, 100);
         var loading = new LoadingSpinner(spinner, time);
 
         loading.Show(true);

@@ -14,9 +14,7 @@ internal sealed class ColorPicker
 {
     private static readonly string[] Channels = ["r", "g", "b", "a"];
 
-    private readonly Popup _popup = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true, VerticalOffset = 4 };
-    private readonly Dictionary<string, Slider> _sliders = [];
-    private readonly Dictionary<string, TextBlock> _values = [];
+    private readonly Dictionary<string, (Slider Slider, TextBlock Value)> _rows = [];
     private readonly Border _preview = new() { Height = 28, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 8) };
     private readonly TextBox _hex = new() { Width = 96 };
     private readonly Button _remove = new() { Content = "Remove", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
@@ -36,30 +34,7 @@ internal sealed class ColorPicker
         panel.Children.Add(_preview);
         foreach (string channel in Channels)
         {
-            // Fluent's slider is 32 px high with room for tick marks; these rows are 21 px, with the line's 2 px margins. The
-            // video's thin seek bar suits, and unlike there these take the keyboard.
-            var slider = new Slider { Minimum = 0, Maximum = 1, SmallChange = 0.01, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center, Height = 18, Focusable = true };
-            slider.Classes.Add("SeekSlider");
-            var value = new TextBlock { Width = 44, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
-            var name = new TextBlock { Text = channel, Width = 16, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
-            var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-            DockPanel.SetDock(value, Dock.Right);
-            DockPanel.SetDock(name, Dock.Left);
-            line.Children.Add(name);
-            line.Children.Add(value);
-            line.Children.Add(slider);
-            panel.Children.Add(line);
-            _sliders[channel] = slider;
-            _values[channel] = value;
-            slider.ValueChanged += (_, _) =>
-            {
-                if (!_showing)
-                {
-                    _color[channel] = Number(slider.Value);
-                    Show(hex: true);
-                    _changed?.Invoke(Copy());
-                }
-            };
+            panel.Children.Add(ChannelRow(channel, secondary));
         }
 
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
@@ -75,7 +50,7 @@ internal sealed class ColorPicker
             removed?.Invoke();
         };
         var accent = resources.ThemeBrush("AccentBrush");
-        _popup.Child = new Border
+        Popup.Child = new Border
         {
             // The sliders take the launcher's accent in place of Fluent's blue.
             Resources =
@@ -97,7 +72,7 @@ internal sealed class ColorPicker
             Background = resources.ThemeBrush("PanelBrush"),
             BorderBrush = resources.ThemeBrush("PanelBorderBrush"),
         };
-        _popup.Closed += (_, _) =>
+        Popup.Closed += (_, _) =>
         {
             _changed = null;
             _removed = null;
@@ -105,9 +80,9 @@ internal sealed class ColorPicker
     }
 
     // The popup, which the form holds in its tree: a popup outside the tree has nothing to hang from.
-    public Popup Popup => _popup;
+    public Popup Popup { get; } = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true, VerticalOffset = 4 };
 
-    public bool IsOpen => _popup.IsOpen;
+    public bool IsOpen => Popup.IsOpen;
 
     // Opens under target on a copy of color. changed gets each new colour; removed, when given, adds a Remove button.
     public void Open(Control target, JsonObject color, Action<JsonObject> changed, Action? removed = null)
@@ -118,11 +93,11 @@ internal sealed class ColorPicker
         _removed = removed;
         _remove.IsVisible = removed is not null;
         Show(hex: true);
-        _popup.PlacementTarget = target;
-        _popup.IsOpen = true;
+        Popup.PlacementTarget = target;
+        Popup.IsOpen = true;
     }
 
-    public void Close() => _popup.IsOpen = false;
+    public void Close() => Popup.IsOpen = false;
 
     public static IBrush Brush(JsonObject? color) => Theme.Frozen(Color.FromArgb(Byte(color, "a"), Byte(color, "r"), Byte(color, "g"), Byte(color, "b")));
 
@@ -170,6 +145,34 @@ internal sealed class ColorPicker
 
     private JsonObject Copy() => (JsonObject)_color.DeepClone();
 
+    // A channel's name, slider and number.
+    private DockPanel ChannelRow(string channel, IBrush secondary)
+    {
+        // Fluent's slider is 32 px high with room for tick marks; these rows are 21 px, with the line's 2 px margins. The
+        // video's thin seek bar suits, and unlike there these take the keyboard.
+        var slider = new Slider { Minimum = 0, Maximum = 1, SmallChange = 0.01, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center, Height = 18, Focusable = true };
+        slider.Classes.Add("SeekSlider");
+        var value = new TextBlock { Width = 44, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
+        var name = new TextBlock { Text = channel, Width = 16, VerticalAlignment = VerticalAlignment.Center, Foreground = secondary };
+        var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+        DockPanel.SetDock(value, Dock.Right);
+        DockPanel.SetDock(name, Dock.Left);
+        line.Children.Add(name);
+        line.Children.Add(value);
+        line.Children.Add(slider);
+        _rows[channel] = (slider, value);
+        slider.ValueChanged += (_, _) =>
+        {
+            if (!_showing)
+            {
+                _color[channel] = Number(slider.Value);
+                Show(hex: true);
+                _changed?.Invoke(Copy());
+            }
+        };
+        return line;
+    }
+
     private void HexTyped()
     {
         if (_showing)
@@ -191,10 +194,10 @@ internal sealed class ColorPicker
     private void Show(bool hex)
     {
         _showing = true;
-        foreach (string channel in Channels)
+        foreach (var (channel, (slider, value)) in _rows)
         {
-            _sliders[channel].Value = Part(_color, channel);
-            _values[channel].Text = Part(_color, channel).ToString("0.###", CultureInfo.InvariantCulture);
+            slider.Value = Part(_color, channel);
+            value.Text = Part(_color, channel).ToString("0.###", CultureInfo.InvariantCulture);
         }
 
         if (hex)

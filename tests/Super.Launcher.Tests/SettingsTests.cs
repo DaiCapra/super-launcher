@@ -1,11 +1,9 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
-using Avalonia.VisualTree;
+using Avalonia.Media;
 
 namespace Super.Launcher.Tests;
 
@@ -20,19 +18,18 @@ public sealed class SettingsTests : IDisposable
 
     private const string CurvesJson = "{\r\n    // Opening.\r\n    \"hero\": { \"curve\": \"quadOut\" },\r\n    \"door\": { \"ease\": \"linear\" }\r\n}\r\n";
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "super-launcher-settings-" + Guid.NewGuid());
+    private readonly TempFolder _folder = new();
 
     public SettingsTests()
     {
-        Directory.CreateDirectory(Path.Combine(_root, "data"));
-        Write("data/Game.json", GameJson);
+        _folder.Write("data/Game.json", GameJson);
 
         // The override file as the tab makes it from truth, so opening the tab has nothing to change.
         OverrideDocument.CreateFrom(SettingsDocument.Parse(PathOf("data/Game.json"), GameJson), PathOf("data/Dev.json")).Save();
-        Write("data/Curves.json", CurvesJson);
+        _folder.Write("data/Curves.json", CurvesJson);
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose() => _folder.Dispose();
 
     private static SettingsProfile Profile() => new()
     {
@@ -45,20 +42,17 @@ public sealed class SettingsTests : IDisposable
         Choices = { ["logLevel"] = ["Trace", "Debug", "Information"] },
     };
 
-    private string PathOf(string file) => Path.Combine(_root, file);
+    private string PathOf(string file) => _folder.PathOf(file);
 
-    private void Write(string file, string text) => File.WriteAllBytes(PathOf(file), System.Text.Encoding.UTF8.GetBytes(text));
-
-    private string Read(string file) => File.ReadAllText(PathOf(file));
+    private string Read(string file) => _folder.Read(file);
 
     private string Hash(string file) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(PathOf(file))));
 
     private (Window Window, SettingsView View) Open(string tab = "Game")
     {
         var view = new SettingsView();
-        var window = new Window { Content = view, Width = 900, Height = 640 };
-        view.Load(_root, Profile(), tab);
-        window.Show();
+        view.Load(_folder.Root, Profile(), tab);
+        var window = Ui.Show(view, 900, 640);
         view.Shown();
         WindowShots.Settle();
         return (window, view);
@@ -69,9 +63,7 @@ public sealed class SettingsTests : IDisposable
     private static FieldRow Row(SettingsView view, string path) => Form(view).Rows.First(row => row.Path == path);
 
     private static T Editor<T>(SettingsView view, string path) where T : Control =>
-        ((Control)row(view, path)).GetVisualDescendants().OfType<T>().First();
-
-    private static Control row(SettingsView view, string path) => Row(view, path).Element;
+        Row(view, path).Element.Descendants<T>().First();
 
     // What the document class writes for the same edit, which the UI has to match.
     private string Expected(string file, params (string Path, JsonNode? Value)[] edits)
@@ -98,7 +90,7 @@ public sealed class SettingsTests : IDisposable
         string[] files = ["data/Game.json", "data/Dev.json", "data/Curves.json"];
         var before = files.Select(Hash).ToArray();
         var (window, view) = Open();
-        foreach (var tab in view.GetVisualDescendants().OfType<RadioButton>().ToList())
+        foreach (var tab in view.Descendants<RadioButton>().ToList())
         {
             tab.IsChecked = true;
             view.Shown();
@@ -171,7 +163,7 @@ public sealed class SettingsTests : IDisposable
     {
         var (window, view) = Open();
         Type(Editor<TextBox>(view, "origin"), "5");
-        var boxes = ((Control)row(view, "origin")).GetVisualDescendants().OfType<TextBox>().ToList();
+        var boxes = Row(view, "origin").Element.Descendants<TextBox>().ToList();
         Assert.Equal(3, boxes.Count);
         Type(boxes[1], "8");
         var json = Editor<TextBox>(view, "list");
@@ -193,7 +185,7 @@ public sealed class SettingsTests : IDisposable
         var group = Form(view).Groups.Single(g => g.Path == "world");
         Assert.True(group.Toggle.IsVisible);
         Assert.Null(group.Toggle.IsChecked);
-        group.Toggle.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        group.Toggle.Press();
         WindowShots.Settle();
         view.Flush();
         Assert.Equal(Expected("data/Game.json", ("world.fog", JsonValue.Create(false)), ("world.rain", JsonValue.Create(false))), Read("data/Game.json"));
@@ -218,14 +210,12 @@ public sealed class SettingsTests : IDisposable
     public void TheColourPickerWritesChangedChannelsOnly()
     {
         var (window, view) = Open();
-        var swatch = ((Control)row(view, "tint")).GetVisualDescendants().OfType<Border>().First(b => b.Width == 22);
+        var swatch = Row(view, "tint").Element.Descendants<Border>().First(b => b.Width == 22);
         var form = Form(view);
-        swatch.RaiseEvent(new PointerReleasedEventArgs(swatch, new Pointer(0, PointerType.Mouse, true), (Visual)window, default,
-            0, new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left)
-        { RoutedEvent = InputElement.PointerReleasedEvent });
+        swatch.ReleaseLeftButton(window);
         WindowShots.Settle();
         Assert.True(form.Picker.IsOpen);
-        var hex = form.Picker.Popup.Child!.GetVisualDescendants().OfType<TextBox>().First();
+        var hex = form.Picker.Popup.Child!.Descendants<TextBox>().First();
         Type(hex, "#FF0000FF");
         view.Flush();
         Assert.Equal(Expected("data/Game.json", ("tint", JsonNode.Parse("""{ "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 }"""))).Length, Read("data/Game.json").Length);
@@ -267,16 +257,11 @@ public sealed class SettingsTests : IDisposable
     [AvaloniaFact]
     public async Task AnIdleEditIsWrittenByTheTimer()
     {
-        var files = new SettingsFiles(_root, TimeSpan.FromMilliseconds(50));
+        var files = new SettingsFiles(_folder.Root, TimeSpan.FromMilliseconds(50));
         var document = files.Open("data/Game.json");
         document.Set("name", JsonValue.Create("Timer"));
         files.Edited();
-        for (int i = 0; i < 100 && files.Pending; i++)
-        {
-            await Task.Delay(20);
-        }
-
-        Assert.False(files.Pending);
+        await Wait.ForAsync(() => !files.Pending, 2000, "the timer to write the edit");
         Assert.Contains("Timer", Read("data/Game.json"));
     }
 
@@ -315,7 +300,7 @@ public sealed class SettingsTests : IDisposable
         Type(box, "9.5");
         view.Flush();
         var form = Form(view);
-        Assert.Equal(global::Avalonia.Media.FontWeight.Bold, Row(view, "speed").Label.FontWeight);
+        Assert.Equal(FontWeight.Bold, Row(view, "speed").Label.FontWeight);
         Assert.Contains("\"speed\"", Read("data/Dev.json"));
         Assert.Contains("overriddenPaths", Read("data/Dev.json"));
         Assert.Contains("9.5", Read("data/Dev.json"));
@@ -326,7 +311,7 @@ public sealed class SettingsTests : IDisposable
 
         Type(box, "4.5");
         view.Flush();
-        Assert.Equal(global::Avalonia.Media.FontWeight.Normal, Row(view, "speed").Label.FontWeight);
+        Assert.Equal(FontWeight.Normal, Row(view, "speed").Label.FontWeight);
         Assert.DoesNotContain("\"speed\"", Read("data/Dev.json").Split(pinned)[1].Split(']')[0]);
         Assert.NotNull(form);
         window.Close();
@@ -338,8 +323,8 @@ public sealed class SettingsTests : IDisposable
         var (window, view) = Open("Dev");
         Type(Editor<TextBox>(view, "speed"), "9.5");
         view.Flush();
-        var reset = view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Reset all");
-        reset.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var reset = view.WithText<Button>("Reset all");
+        reset.Press();
         view.Flush();
         Assert.DoesNotContain("9.5", Read("data/Dev.json"));
         Assert.Equal("4.5", Editor<TextBox>(view, "speed").Text);
@@ -351,12 +336,10 @@ public sealed class SettingsTests : IDisposable
     {
         var (window, view) = Open("Curves");
         var page = (CurvesPage)view.Page!;
-        var tiles = page.Editor.View.GetVisualDescendants().OfType<Border>().Where(b => b.Width == 108).ToList();
+        var tiles = page.Editor.View.Descendants<Border>().Where(b => b.Width == 108).ToList();
         Assert.NotEmpty(tiles);
-        var tile = tiles.First(t => t.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "BackOut"));
-        tile.RaiseEvent(new PointerReleasedEventArgs(tile, new Pointer(0, PointerType.Mouse, true), (Visual)window, default,
-            0, new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left)
-        { RoutedEvent = InputElement.PointerReleasedEvent });
+        var tile = tiles.First(t => t.Descendants<TextBlock>().Any(text => text.Text == "BackOut"));
+        tile.ReleaseLeftButton(window);
         WindowShots.Settle();
         string text = Read("data/Curves.json");
         Assert.Contains("\"curve\": \"backOut\"", text);

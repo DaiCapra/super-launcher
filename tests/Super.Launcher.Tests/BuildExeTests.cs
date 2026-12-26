@@ -1,12 +1,10 @@
 using System.Diagnostics;
-using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 
 namespace Super.Launcher.Tests;
 
-// Build exe and Run exe on a real, tiny game: it publishes, smoke tests and zips, and the published game it starts
+// Build exe and Run exe on a real, tiny game: it publishes and smoke tests, and the published game it starts
 // outlives the window. Slow (a dotnet publish), so one game serves the checks that need one.
 public sealed class BuildExeTests
 {
@@ -26,9 +24,8 @@ public sealed class BuildExeTests
 
     private static async Task<MainWindow> OpenAndBuildExeAsync(BuildableGame game, string expectedStatus)
     {
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
-        window.BuildExeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var window = game.OpenWindow();
+        window.BuildExeButton.Press();
         Assert.Equal("Publishing", window.StatusText.Text);
         Assert.False(window.PlayButton.IsEnabled);
         await Wait.ForAsync(() => window.StatusText.Text == expectedStatus, 90000, expectedStatus);
@@ -36,13 +33,13 @@ public sealed class BuildExeTests
     }
 
     [AvaloniaFact]
-    public async Task BuildExePublishesSmokeTestsAndZips()
+    public async Task BuildExePublishesAndSmokeTests()
     {
         using var game = PublishGame();
         var window = await OpenAndBuildExeAsync(game, "Exe built");
 
         Assert.True(File.Exists(game.Paths.PublishedExe));
-        Assert.Single(Directory.GetFiles(game.Paths.Dist, "*.zip"));
+        Assert.Equal([game.Paths.PublishFolder], Directory.GetFileSystemEntries(game.Paths.Dist));
         Assert.True(window.PlayButton.IsEnabled);
         await LogShowsAsync(window, "Smoke test passed");
         await LogShowsAsync(window, "Built ");
@@ -50,15 +47,13 @@ public sealed class BuildExeTests
     }
 
     [AvaloniaFact]
-    public async Task AFailingSmokeTestStopsBeforeTheZip()
+    public async Task AFailingSmokeTestFailsTheBuild()
     {
         using var game = PublishGame();
-        Directory.CreateDirectory(game.Paths.Dist);
-        File.WriteAllText(Path.Combine(game.Paths.Dist, "fail.txt"), "x");
+        TextFile.Write(Path.Combine(game.Paths.Dist, "fail.txt"), "x");
 
         var window = await OpenAndBuildExeAsync(game, "Smoke test failed");
 
-        Assert.Empty(Directory.GetFiles(game.Paths.Dist, "*.zip"));
         await LogShowsAsync(window, "Smoke test failed with code 3");
         Assert.True(window.PlayButton.IsEnabled);
         window.Close();
@@ -70,7 +65,7 @@ public sealed class BuildExeTests
         using var game = PublishGame();
         var window = await OpenAndBuildExeAsync(game, "Exe built");
 
-        window.RunExeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.RunExeButton.Press();
         await Wait.ForAsync(() => Find(game) is not null, 15000, "the published game");
         var running = Find(game)!;
         string exe = running.MainModule!.FileName;

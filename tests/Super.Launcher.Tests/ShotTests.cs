@@ -10,11 +10,8 @@ public sealed class ShotTests
     public void DrawsEveryTab()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
-        window.SettingsTab.IsVisible = true;
-        window.RecordingsTab.IsVisible = true;
-        window.RecorderTab.IsVisible = true;
+        var window = game.OpenWindow();
+        MainWindowTests.ShowAllTabs(window);
 
         var tabs = new (string Name, RadioButton Tab)[]
         {
@@ -53,8 +50,7 @@ public sealed class ShotTests
               "starts": { "normal": [], "quickStart": ["--quick"], "quickload": ["--load"] }
             }
             """);
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         window.GamePlayButton.Tag = true;
         window.GameStopButton.Tag = false;
         window.GameStopButton.IsEnabled = true;

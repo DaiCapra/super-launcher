@@ -8,8 +8,8 @@ namespace Super.Launcher;
 // Play, Build, Stop and the restarts: planning, building and running the game, and the status and progress they show.
 public partial class MainWindow
 {
-    // A game that built: its plan, how long the build took, the paths (slot) it built in and the command that starts it.
-    private sealed record PreparedGame(LaunchPlan Plan, double BuildSeconds, RepoPaths Paths, Command Game);
+    // A game that built: how long the build took, the paths (slot) it built in and the command that starts it.
+    private sealed record PreparedGame(double BuildSeconds, RepoPaths Paths, Command Game);
 
     // Each press of Play starts a fresh log. Restarts the game asks for keep it. True once the game's window shows.
     private Task<bool> StartPlay()
@@ -55,9 +55,6 @@ public partial class MainWindow
         return settings;
     }
 
-    // The status a run ends on: Stopped if Stop was pressed, else status.
-    private string StatusUnlessStopped(string status) => _builder.StopRequested ? "Stopped" : status;
-
     // Stops the launcher's game, then games left running from the game's bin folder, such as one an earlier launcher
     // started.
     private async Task StopGamesAsync()
@@ -69,7 +66,7 @@ public partial class MainWindow
         }
 
         string binFolder = Path.Combine(_paths.GameFolder, "bin");
-        foreach (int id in await Task.Run(() => RunningProcess.KillStrays(_paths.Profile.ResolvedExeName + Platform.ExecutableSuffix, binFolder)))
+        foreach (int id in await Task.Run(() => RunningProcess.KillStrays(_paths.ExeFile, binFolder)))
         {
             _log.Add($"Stopped a game that was still running (process {id})", LogKind.Warning);
         }
@@ -88,14 +85,14 @@ public partial class MainWindow
             // A running game holds only its copy of the build, so it's left running.
             built = await PrepareGameAsync(settings, await _builder.FreeSlotAsync(settings.Configuration), null, buildOnly: true) is not null;
         }
-        catch (Exception exception) when (IsRunError(exception))
+        catch (Exception exception) when (Failure.IsRun(exception))
         {
             _log.Add($"Couldn't build: {exception.Message}", LogKind.Error);
         }
         finally
         {
             string status = built ? _game is null ? "Built" : "Built. Play again to run it" : "Build failed";
-            SetBusy(false, StatusUnlessStopped(status), failed: !built && !_builder.StopRequested);
+            SetBusy(false, _builder.StatusUnlessStopped(status), failed: !built && !_builder.StopRequested);
         }
 
         return built && !_builder.StopRequested;
@@ -132,55 +129,19 @@ public partial class MainWindow
 
         var settings = BeginRun();
         settings.LoadOverride = current is null ? null : load;
-        // Only hot reload's game holds a build's own files, so only it needs the other slot.
-        var paths = _paths with { RestartSlot = current is not null && !current.InRestartSlot && (current.Watches || settings.Watches) };
         _restartingGame = current;
 
         bool replacing = false;
         try
         {
-            if (current is null)
+            if (await PrepareStartAsync(settings, current, load) is { } next)
             {
-                await StopGamesAsync();
-                paths = await _builder.FreeSlotAsync(settings.Configuration);
+                _restartingGame = null;
+                await RunGameAsync(next, settings, load ? current?.SaveFolder : null, started);
+                replacing = true;
             }
-            else
-            {
-                SetRestartStatus(current, "Checking what changed…");
-            }
-
-            if (await PrepareGameAsync(settings, paths, current) is not { } next || _builder.StopRequested)
-            {
-                return;
-            }
-
-            if (!settings.Watches)
-            {
-                next = next with { Game = await GameBuilder.CopyForRunAsync(next.Game, next.Paths, settings.Configuration) };
-                if (_builder.StopRequested)
-                {
-                    return;
-                }
-            }
-
-            if (current is not null)
-            {
-                if ((load && !await SaveForRestartAsync(current)) || _builder.StopRequested)
-                {
-                    return;
-                }
-
-                SetRestartStatus(current, "Starting the new build…");
-                SetCanStop(false);
-                await StopGameAsync();
-            }
-
-            _restartingGame = null;
-            string? saveFolder = load ? current?.SaveFolder : null;
-            await RunGameAsync(next, settings, saveFolder, started);
-            replacing = true;
         }
-        catch (Exception exception) when (IsRunError(exception))
+        catch (Exception exception) when (Failure.IsRun(exception))
         {
             _log.Add($"Couldn't {(current is null ? "start" : "restart")} the game: {exception.Message}", LogKind.Error);
         }
@@ -193,7 +154,7 @@ public partial class MainWindow
                 {
                     SetRestartStatus(current, _builder.StopRequested ? "canceled" : "failed");
                 }
-                SetBusy(false, StatusUnlessStopped(current is null ? "Start failed" : "Restart failed"), failed: !_builder.StopRequested);
+                SetBusy(false, _builder.StatusUnlessStopped(current is null ? "Start failed" : "Restart failed"), failed: !_builder.StopRequested);
                 if (!_builder.StopRequested)
                 {
                     ShowGameError();
@@ -202,6 +163,54 @@ public partial class MainWindow
             // Does nothing once the window has shown. Otherwise the game didn't start.
             started?.TrySetResult(false);
         }
+    }
+
+    // Everything before the new game can start: no old game in its way, and its build in a folder it can run from. Null
+    // when that failed or Stop was pressed.
+    private async Task<PreparedGame?> PrepareStartAsync(LaunchSettings settings, RunningGame? current, bool load)
+    {
+        RepoPaths slot;
+        if (current is null)
+        {
+            await StopGamesAsync();
+            slot = await _builder.FreeSlotAsync(settings.Configuration);
+        }
+        else
+        {
+            // Only hot reload's game holds a build's own files, so only it needs the other slot.
+            slot = _paths with { RestartSlot = !current.InRestartSlot && (current.Watches || settings.Watches) };
+            SetRestartStatus(current, "Checking what changed…");
+        }
+
+        if (await PrepareGameAsync(settings, slot, current) is not { } next || _builder.StopRequested)
+        {
+            return null;
+        }
+
+        if (!settings.Watches)
+        {
+            next = next with { Game = await GameBuilder.CopyForRunAsync(next.Game, next.Paths, settings.Configuration) };
+            if (_builder.StopRequested)
+            {
+                return null;
+            }
+        }
+
+        return current is null || await EndForRestartAsync(current, load) ? next : null;
+    }
+
+    // Has current save, with load, and stops it. False when it couldn't save or Stop was pressed, which leaves it running.
+    private async Task<bool> EndForRestartAsync(RunningGame current, bool load)
+    {
+        if ((load && !await SaveForRestartAsync(current)) || _builder.StopRequested)
+        {
+            return false;
+        }
+
+        SetRestartStatus(current, "Starting the new build…");
+        SetCanStop(false);
+        await StopGameAsync();
+        return true;
     }
 
     // Plans and builds. Null when the build failed or Stop was pressed.
@@ -237,20 +246,20 @@ public partial class MainWindow
             SaveSettings();
         }
 
-        return new PreparedGame(plan, buildSeconds, planPaths, plan.Game);
+        return new PreparedGame(buildSeconds, planPaths, plan.Game);
     }
 
     private async Task<bool> SaveForRestartAsync(RunningGame current)
     {
-        var save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _restartSave = save;
+        var save = current.ExpectSave();
+        if (current.HasExited || !SetRestartStatus(current, "save"))
+        {
+            return false;
+        }
+
         try
         {
-            if (current.HasExited || !SetRestartStatus(current, "save"))
-            {
-                return false;
-            }
-            bool saved = await save.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            bool saved = await save.WaitAsync(TimeSpan.FromSeconds(15));
             if (!saved && !_builder.StopRequested)
             {
                 _log.Add("Restart canceled because the current game could not be saved", LogKind.Error);
@@ -261,10 +270,6 @@ public partial class MainWindow
         {
             _log.Add("Timed out waiting for the current game to save", LogKind.Error);
             return false;
-        }
-        finally
-        {
-            _restartSave = null;
         }
     }
 
@@ -278,13 +283,26 @@ public partial class MainWindow
             File.WriteAllText(game.StatusFile, status);
             return true;
         }
-        catch (Exception exception) when (IsFileError(exception))
+        catch (Exception exception) when (Failure.IsFile(exception))
         {
             _log.Add($"Couldn't report restart progress: {exception.Message}", LogKind.Warning);
             return false;
         }
     }
 
+    // Deletes a file that is only housekeeping: nothing to clear, or nothing that can be, is fine.
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception exception) when (Failure.IsFile(exception))
+        {
+        }
+    }
+
+    // Starts the game and stays with it until it exits.
     private async Task RunGameAsync(PreparedGame next, LaunchSettings settings, string? saveFolder, TaskCompletionSource<bool>? started)
     {
         bool watches = settings.Watches;
@@ -309,23 +327,14 @@ public partial class MainWindow
             var clock = Stopwatch.StartNew();
             process = RunningProcess.Start(command, line =>
             {
-                if (_log.AddOutput(line, watches ? $"[{clock.Elapsed.TotalSeconds,5:0.0}s] " : "") == LogKind.Error)
+                bool error = _log.AddOutput(line, watches ? $"[{clock.Elapsed.TotalSeconds,5:0.0}s] " : "") == LogKind.Error;
+                if (error && watches)
                 {
-                    // dotnet watch can stay alive after a build or its game has failed, so its errors show at once.
-                    if (watches)
-                    {
-                        Dispatcher.UIThread.InvokeAsync(() =>
-                        {
-                            if (!_busy && !_builder.StopRequested && Reports(_game, statusFile))
-                            {
-                                ShowGameError();
-                            }
-                        });
-                    }
-                    else
-                    {
-                        Volatile.Write(ref reportedError, 1);
-                    }
+                    ShowWatchError(statusFile);
+                }
+                else if (error)
+                {
+                    Volatile.Write(ref reportedError, 1);
                 }
                 OnGameLine(line, statusFile);
             });
@@ -343,24 +352,37 @@ public partial class MainWindow
         _gameView.Start();
         SetBusy(false, watches ? "Hot reload running. Stop ends dotnet watch and the game." : "Game running");
 
-        // dotnet watch starts the game as its own child, so only a direct run can be timed to its window.
-        double? windowSeconds = watches ? null
-            : await process.WaitForWindowAsync(TimeSpan.FromSeconds(60), WindowShown(embedded));
-        if (windowSeconds is { } elapsed)
-        {
-            _log.Add($"Window after {elapsed:0.0} s (build {next.BuildSeconds:0.0} s, total {next.BuildSeconds + elapsed:0.0} s)", LogKind.Success);
-        }
+        bool timedWindow = await TimeWindowAsync(game, embedded, next.BuildSeconds);
         // dotnet watch's game can't be waited for, so a hot reload start counts once watch runs.
-        started?.TrySetResult(watches || windowSeconds.HasValue);
+        started?.TrySetResult(watches || timedWindow);
 
         int code = await process.WaitAsync();
-        if (_restartingGame == game)
-        {
-            _restartSave?.TrySetResult(false);
-        }
+        game.EndSave(false);
         TryDelete(statusFile);
-        OnGameExited(game, code, windowSeconds.HasValue, reportedError: Volatile.Read(ref reportedError) != 0);
+        OnGameExited(game, code, timedWindow, reportedError: Volatile.Read(ref reportedError) != 0);
     }
+
+    // Waits for the game's window and logs how long it took. False when none showed, or it can't be told: dotnet watch
+    // starts the game as its own child, so only a direct run can be timed to its window.
+    private async Task<bool> TimeWindowAsync(RunningGame game, bool embedded, double buildSeconds)
+    {
+        if (game.Watches || await game.Process.WaitForWindowAsync(TimeSpan.FromSeconds(60), WindowShown(embedded)) is not { } seconds)
+        {
+            return false;
+        }
+
+        _log.Add($"Window after {seconds:0.0} s (build {buildSeconds:0.0} s, total {buildSeconds + seconds:0.0} s)", LogKind.Success);
+        return true;
+    }
+
+    // dotnet watch can stay alive after a build or its game has failed, so its errors show at once. Called on a pool thread.
+    private void ShowWatchError(string statusFile) => Dispatcher.UIThread.InvokeAsync(() =>
+    {
+        if (!_busy && !_builder.StopRequested && Reports(_game, statusFile))
+        {
+            ShowGameError();
+        }
+    });
 
     // Logs how the game ended and, if it is still the launcher's game, shows the launcher idle or failed.
     private void OnGameExited(RunningGame game, int code, bool timedWindow, bool reportedError)
@@ -373,8 +395,9 @@ public partial class MainWindow
         if (_game == game)
         {
             _game = null;
-            SetBusy(_busy, _busy ? StatusText.Text ?? "" : failed ? exitMessage : "Ready", failed: !_busy && !_builder.StopRequested && failed);
-            if (!_busy && !_builder.StopRequested && failed)
+            bool showFailure = failed && !_busy && !_builder.StopRequested;
+            SetBusy(_busy, _busy ? StatusText.Text ?? "" : failed ? exitMessage : "Ready", failed: showFailure);
+            if (showFailure)
             {
                 ShowGameError();
             }
@@ -394,7 +417,7 @@ public partial class MainWindow
             {
                 if (Reports(_restartingGame, statusFile))
                 {
-                    _restartSave?.TrySetResult(saved);
+                    _restartingGame!.EndSave(saved);
                 }
             });
         }
@@ -405,7 +428,7 @@ public partial class MainWindow
     // The footer's one button: Build while nothing runs, Stop while a build, start or game does.
     private void BuildOrStop()
     {
-        if (_busy || _game is not null)
+        if (Playing)
         {
             Stop();
         }
@@ -419,7 +442,7 @@ public partial class MainWindow
     {
         _builder.RequestStop();
         bool cancelRestart = _restartingGame is not null;
-        _restartSave?.TrySetResult(false);
+        _restartingGame?.EndSave(false);
         await _builder.KillStepAsync();
 
         if (!cancelRestart)
@@ -431,7 +454,7 @@ public partial class MainWindow
     private async Task StopGameAsync()
     {
         var game = _game;
-        bool recording = _recordingVideo is not null;
+        bool recording = _recording.Video is not null;
         _game = null;
         SetCanStop(_busy);
         if (game is not null)
@@ -441,7 +464,7 @@ public partial class MainWindow
             RestoreLauncherFocus();
             if (recording)
             {
-                await VideoSavedAsync(game.Process);
+                await _recording.VideoSavedAsync(game.Process);
             }
 
             await Task.Run(game.Process.Kill);
@@ -464,11 +487,9 @@ public partial class MainWindow
     {
         _busy = busy;
         StatusText.Text = status;
-        PlayButton.IsEnabled = !busy;
-        BuildExeButton.IsEnabled = !busy;
-        RunExeButton.IsEnabled = !busy;
+        PlayButton.IsEnabled = BuildExeButton.IsEnabled = RunExeButton.IsEnabled = !busy;
         ShowGameSpinner();
-        SetCanStop(busy || _game is not null);
+        SetCanStop(Playing);
         // Opacity, not IsVisible: the footer keeps its height while nothing is busy.
         Progress.Opacity = busy ? 1 : 0;
         Progress.IsIndeterminate = busy;

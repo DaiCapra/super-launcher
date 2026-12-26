@@ -32,7 +32,7 @@ public sealed class GameHost : NativeControlHost
     public bool TakesFocus { get; set; } = true;
 
     // A game hides its window when it starts closing, before it has shut down, so a hidden one counts as gone.
-    public bool HasGame => Game is var game && game != IntPtr.Zero && (GetWindowLongPtr(game, GwlStyle).ToInt64() & WsVisible) != 0;
+    public bool HasGame => Game is var game && game != IntPtr.Zero && HasStyle(game, WsVisible);
 
     private IntPtr Game => _container == IntPtr.Zero ? IntPtr.Zero : GetWindow(_container, GwChild);
 
@@ -114,9 +114,7 @@ public sealed class GameHost : NativeControlHost
             return;
         }
 
-        Hosts.Remove(control.Handle);
-        DestroyWindow(control.Handle);
-        _container = IntPtr.Zero;
+        Destroy(control.Handle);
     }
 
     // Destroys the container while the launcher's window still stands, which tells an embedded game its window is gone so
@@ -126,11 +124,15 @@ public sealed class GameHost : NativeControlHost
     {
         if (IsSupported && _container != IntPtr.Zero)
         {
-            var container = _container;
-            _container = IntPtr.Zero;
-            Hosts.Remove(container);
-            DestroyWindow(container);
+            Destroy(_container);
         }
+    }
+
+    private void Destroy(IntPtr container)
+    {
+        _container = IntPtr.Zero;
+        Hosts.Remove(container);
+        DestroyWindow(container);
     }
 
     // Avalonia sizes the container, which resizes the game in it, as WPF's OnWindowPositionChanged did.

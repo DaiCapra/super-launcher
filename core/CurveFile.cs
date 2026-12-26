@@ -80,42 +80,9 @@ public sealed class CurveFile
     private void Scan()
     {
         var entries = new List<CurveEntry>();
-        Walk(JsonNode.Parse(_bytes, documentOptions: LenientJson.Options), "", [], Spans(), entries);
+        Walk(JsonNode.Parse(_bytes, documentOptions: LenientJson.Options), "", [], JsonSpans.Find(_bytes), entries);
         Entries = entries;
     }
-
-    // Where each value's text starts and ends, by pointer.
-    private Dictionary<string, (int Start, int End)> Spans()
-    {
-        var spans = new Dictionary<string, (int, int)>();
-        var open = new Stack<Level>();
-        var reader = new Utf8JsonReader(_bytes, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        while (reader.Read())
-        {
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.PropertyName:
-                    open.Peek().Name = reader.GetString() ?? "";
-                    break;
-                case JsonTokenType.StartObject or JsonTokenType.StartArray:
-                    open.Push(new Level(Child(open), reader.TokenType == JsonTokenType.StartArray, (int)reader.TokenStartIndex));
-                    break;
-                case JsonTokenType.EndObject or JsonTokenType.EndArray:
-                    var closed = open.Pop();
-                    spans[closed.Pointer] = (closed.Start, (int)reader.BytesConsumed);
-                    break;
-                default:
-                    spans[Child(open)] = ((int)reader.TokenStartIndex, (int)reader.BytesConsumed);
-                    break;
-            }
-        }
-
-        return spans;
-    }
-
-    // The pointer of the value starting now inside the open object or array; an array counts its items as they come.
-    private static string Child(Stack<Level> open) =>
-        open.TryPeek(out var parent) ? parent.Pointer + "/" + (parent.IsArray ? (parent.Index++).ToString() : parent.Name) : "";
 
     private void Walk(JsonNode? node, string pointer, string[] names, Dictionary<string, (int Start, int End)> spans, List<CurveEntry> entries)
     {
@@ -162,26 +129,10 @@ public sealed class CurveFile
     }
 
     private static string? Name(JsonObject item) =>
-        new[] { item["id"], item["name"] }
-            .Select(node => node is JsonValue value && value.TryGetValue(out string? name) ? name : null)
-            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+        new[] { item["id"].AsText(), item["name"].AsText() }.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
 
     private string Details(JsonObject parent) => string.Join(" · ", parent
         .Where(property => property.Value is JsonValue && !_keys.Contains(property.Key))
         .Take(MaxDetails)
-        .Select(property => $"{property.Key} {(property.Value!.GetValueKind() == JsonValueKind.String ? property.Value.GetValue<string>() : property.Value.ToJsonString())}"));
-
-    // An object or array the reader is inside.
-    private sealed class Level(string pointer, bool isArray, int start)
-    {
-        public string Pointer { get; } = pointer;
-
-        public bool IsArray { get; } = isArray;
-
-        public int Start { get; } = start;
-
-        public int Index { get; set; }
-
-        public string Name { get; set; } = "";
-    }
+        .Select(property => $"{property.Key} {property.Value.AsText() ?? property.Value!.ToJsonString()}"));
 }

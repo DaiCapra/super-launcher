@@ -1,41 +1,41 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 
 namespace Super.Launcher;
 
 // The Settings tab: a strip of the game's settings tabs from launcher.json, a search box, and the open tab's page.
 internal sealed class SettingsView : Border
 {
-    private readonly List<(SettingsTabProfile Tab, RadioButton Button, ISettingsPage? Page)> _tabs = [];
+    private readonly List<Tab> _tabs = [];
     private readonly ContentControl _page = new();
-    private readonly TextBox _search = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center };
-    private SettingsFiles? _files;
+    private readonly SearchBox _search = new("Search settings") { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 2), Box = { Width = 220 } };
     private SettingsProfile? _profile;
     private bool _loading;
 
     public SettingsView()
     {
-        ToolTip.SetTip(_search, "Filter fields by name or path");
+        ToolTip.SetTip(_search.Box, "Filter fields by name or path");
+        _search.Changed += () => Page?.Filter(_search.Text);
     }
 
     // The open tab changed.
     public event Action? TabChanged;
 
-    public SettingsFiles? Files => _files;
+    public SettingsFiles? Files { get; private set; }
 
-    public string ActiveTab => OpenTab.Tab?.Name ?? "";
+    public string ActiveTab => OpenTab?.Profile.Name ?? "";
 
     // The open tab's page, once it has been made.
-    internal ISettingsPage? Page => Current;
+    internal ISettingsPage? Page => OpenTab?.Page;
 
-    internal TextBox Search => _search;
+    internal TextBox Search => _search.Box;
+
+    private Tab? OpenTab => _tabs.FirstOrDefault(tab => tab.Button.IsChecked == true);
 
     public void Load(string root, SettingsProfile profile, string activeTab)
     {
-        _files = new SettingsFiles(root);
+        Files = new SettingsFiles(root);
         _profile = profile;
         Background = this.ThemeBrush("WindowBrush");
         BorderBrush = this.ThemeBrush("PanelBorderBrush");
@@ -46,26 +46,27 @@ internal sealed class SettingsView : Border
         var label = new TextBlock { Text = "Search" };
         label.ThemeClass("FieldLabel");
         search.Children.Add(label);
-        search.Children.Add(BuildSearch());
+        search.Children.Add(_search);
         DockPanel.SetDock(search, Dock.Right);
         strip.Children.Add(search);
         var buttons = new WrapPanel();
         strip.Children.Add(buttons);
 
-        foreach (var tab in profile.Tabs)
+        foreach (var tabProfile in profile.Tabs)
         {
-            var button = new RadioButton { Content = tab.Name, GroupName = "SettingsTab", Height = 32 };
+            var button = new RadioButton { Content = tabProfile.Name, GroupName = "SettingsTab", Height = 32 };
             button.ThemeClass("TabButton");
-            ToolTip.SetTip(button, tab.Overrides is null ? string.Join(", ", tab.AllFiles) : $"{tab.File}, overriding {tab.Overrides}");
+            ToolTip.SetTip(button, tabProfile.Overrides is null ? string.Join(", ", tabProfile.AllFiles) : $"{tabProfile.File}, overriding {tabProfile.Overrides}");
+            var tab = new Tab(tabProfile, button);
             button.IsCheckedChanged += (_, _) =>
             {
                 if (button.IsChecked == true)
                 {
-                    Open(button);
+                    Open(tab);
                 }
             };
             buttons.Children.Add(button);
-            _tabs.Add((tab, button, null));
+            _tabs.Add(tab);
         }
 
         var layout = new DockPanel();
@@ -78,85 +79,35 @@ internal sealed class SettingsView : Border
         Child = layout;
 
         _loading = true;
-        var active = _tabs.FirstOrDefault(tab => tab.Tab.Name == activeTab).Button ?? _tabs.FirstOrDefault().Button;
-        if (active is not null)
+        if ((_tabs.FirstOrDefault(tab => tab.Profile.Name == activeTab) ?? _tabs.FirstOrDefault()) is { } active)
         {
-            active.IsChecked = true;
+            active.Button.IsChecked = true;
         }
 
         _loading = false;
     }
 
-    private Grid BuildSearch()
-    {
-        _search.Padding = new Thickness(6, 5, 31, 5);
-        AutomationProperties.SetName(_search, "Search settings");
-        var clear = new Button
-        {
-            Content = "×",
-            Width = 24,
-            Height = 24,
-            Padding = new Thickness(0),
-            Background = Brushes.Transparent,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 2, 0),
-            IsVisible = false,
-        };
-        ToolTip.SetTip(clear, "Clear search");
-        AutomationProperties.SetName(clear, "Clear search");
-        clear.Click += (_, _) =>
-        {
-            _search.Focus();
-            _search.Clear();
-        };
-        _search.WhenTextChanges(() =>
-        {
-            string text = _search.Text ?? "";
-            clear.IsVisible = text.Length != 0;
-            Current?.Filter(text);
-        });
-        return new Grid
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 0, 2),
-            Children = { _search, clear },
-        };
-    }
-
     // The view was opened: the page shows what's on disk now.
-    public void Shown() => Current?.Shown();
+    public void Shown() => Page?.Shown();
 
     // Writes pending edits, as when the view is left or the launcher closes.
     public void Flush()
     {
-        _files?.Flush();
-        foreach (var (_, _, page) in _tabs)
+        Files?.Flush();
+        foreach (var tab in _tabs)
         {
-            page?.Flush();
+            tab.Page?.Flush();
         }
     }
 
-    private (SettingsTabProfile Tab, RadioButton Button, ISettingsPage? Page) OpenTab => _tabs.FirstOrDefault(tab => tab.Button.IsChecked == true);
-
-    private ISettingsPage? Current => OpenTab.Page;
-
-    private void Open(RadioButton button)
+    private void Open(Tab tab)
     {
-        int index = _tabs.FindIndex(tab => tab.Button == button);
-        var (tab, _, page) = _tabs[index];
-        if (page is null)
-        {
-            page = SettingsPages.Create(new SettingsPageContext(tab, _profile!, _files!, this));
-            _tabs[index] = (tab, button, page);
-        }
+        var page = tab.Page ??= SettingsPages.Create(new SettingsPageContext(tab.Profile, _profile!, Files!, this));
 
         // Edits on the tab being left are on disk before another tab reads the same file.
         Flush();
         _page.Content = page.View;
-        page.Filter(_search.Text ?? "");
+        page.Filter(_search.Text);
         if (IsEffectivelyVisible)
         {
             page.Shown();
@@ -166,5 +117,13 @@ internal sealed class SettingsView : Border
         {
             TabChanged?.Invoke();
         }
+    }
+
+    // A tab, and its page once it has been opened.
+    private sealed class Tab(SettingsTabProfile profile, RadioButton button)
+    {
+        public SettingsTabProfile Profile { get; } = profile;
+        public RadioButton Button { get; } = button;
+        public ISettingsPage? Page { get; set; }
     }
 }

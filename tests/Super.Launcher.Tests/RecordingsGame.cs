@@ -1,13 +1,13 @@
 namespace Super.Launcher.Tests;
 
 // A temporary game folder with a fake recordings script, answering -List -Json and making a recording by copying a small
-// mp4, as the real one (see erdenstone-recordings.ps1) does. Deleted with everything in it on Dispose.
+// mp4, as the real one (see erdenstone-recordings.ps1) does.
 //
 // The recordings: tips chop-wood and fell-tree (group woodcutting) and fishing (water), demos intro and finale (story),
 // and the demo "broken", which always fails. "slow" starts a child process and waits a minute, for cancelling.
-internal sealed class RecordingsGame : IDisposable
+internal sealed class RecordingsGame : TestGameFolder
 {
-    public const string Launcher = """
+    private const string Launcher = """
         {
           "name": "Test",
           "gameProject": "src/Test.csproj",
@@ -90,50 +90,29 @@ internal sealed class RecordingsGame : IDisposable
         exit ([int]($failed -gt 0))
         """;
 
-    public RecordingsGame()
+    // A cancelled run's game may still be going down at the end of a test.
+    public RecordingsGame() : base(Launcher, mayLinger: true)
     {
-        Directory.CreateDirectory(Root);
-        File.WriteAllText(Path.Combine(Root, GameProfile.FileName), Launcher);
-        Directory.CreateDirectory(Path.Combine(Root, "scripts"));
-        File.WriteAllText(Path.Combine(Root, "scripts", "recordings.ps1"), Script);
-        Directory.CreateDirectory(Path.Combine(Root, "src"));
-        File.WriteAllText(Path.Combine(Root, "src", "Tips.cs"), "class Tips\n{\n    string[] Ids = [\"intro\", \n        \"fishing\"];\n}\n");
-        TestClip.WriteTo(Path.Combine(Root, "fixtures", "clip.mp4"));
+        Write("scripts/recordings.ps1", Script);
+        Write("src/Tips.cs", "class Tips\n{\n    string[] Ids = [\"intro\", \n        \"fishing\"];\n}\n");
+        TestClip.WriteTo(PathOf("fixtures/clip.mp4"));
     }
-
-    public string Root { get; } = Path.Combine(Path.GetTempPath(), "super-launcher-recordings-" + Guid.NewGuid());
-
-    public RepoPaths Paths => new(Root, GameProfile.Load(Root));
 
     public RecordingsProfile Profile => Paths.Profile.Recordings!;
 
-    public string ResultsFile => Path.Combine(Root, "out", "recordings", "results.json");
-
-    // Whether pwsh, which the real script runs with, is installed here.
-    public static bool PwshAvailable => Platform.OnPath("pwsh");
+    // Skips the test where pwsh, which the real script runs with, isn't installed.
+    public static void RequirePwsh() =>
+        Assert.SkipUnless(Platform.OnPath("pwsh"), "pwsh isn't installed: the real script runs with it, so the fake one does too.");
 
     // The entries of the table, as a script's list would give them (nothing made yet).
     public static IReadOnlyList<RecordingEntry> Entries(params (string Id, string Kind, string Group, RecordingStatus Status)[] rows) =>
         [.. rows.Select(row => new RecordingEntry(row.Id, row.Kind, row.Group, row.Status, row.Status == RecordingStatus.Failed ? "It failed." : "", null, null, null))];
 
-    public void Dispose()
+    // A tip that was recorded: puts its video on disk and returns its entry.
+    public RecordingEntry RecordedTip(string id, string group)
     {
-        // A cancelled run's game may still be going down; the folder goes when it lets go.
-        for (int attempt = 0; attempt < 20; attempt++)
-        {
-            try
-            {
-                Directory.Delete(Root, recursive: true);
-                return;
-            }
-            catch (IOException)
-            {
-                Thread.Sleep(100);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                Thread.Sleep(100);
-            }
-        }
+        string video = $"out/recordings/tips/{id}.mp4";
+        TestClip.WriteTo(PathOf(video));
+        return new RecordingEntry(id, "tip", group, RecordingStatus.Passed, "", DateTimeOffset.Now, 2, video);
     }
 }

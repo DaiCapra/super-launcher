@@ -11,25 +11,31 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
     public string Logs => Path.Combine(Root, "logs");
     public string Dist => Path.Combine(Root, "dist");
     public string PublishFolder => Path.Combine(Dist, Profile.Name);
-    public string PublishedExe => Path.Combine(PublishFolder, ExeFile);
-    public string SettingsFile => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Super.Launcher", Profile.Name, "settings.json");
 
-    public string GameMuteFile => Path.Combine(Path.GetDirectoryName(SettingsFile)!, "game-muted");
+    // Build exe builds in a folder of its own: another build's restore in the shared obj folders, which knows nothing of
+    // the runtime published for, would fail it.
+    public string PublishArtifacts => Path.Combine(Root, "bin", "publish");
+    public string PublishedExe => Path.Combine(PublishFolder, ExeFile);
+    public string SettingsFile => Path.Combine(SettingsFolder, "settings.json");
+    public string GameMuteFile => Path.Combine(SettingsFolder, "game-muted");
 
     // Holds the path of the video the running game records, while it records (see GameProfile.GameRecordFolder).
-    public string GameRecordFile => Path.Combine(Path.GetDirectoryName(SettingsFile)!, "game-recording");
+    public string GameRecordFile => Path.Combine(SettingsFolder, "game-recording");
 
     public string? GameRecordFolder => Profile.GameRecordFolder is { Length: > 0 } folder ? FromRoot(folder) : null;
 
-    public IEnumerable<string> SourceFolders => Profile.SourceFolders.Select(folder => Path.Combine(Root, folder));
+    public IEnumerable<string> SourceFolders => Profile.SourceFolders.Select(FromRoot);
+
+    public string[] SourceExcludes => [.. Profile.SourceExcludes.Select(FromRoot)];
 
     public string[] ProjectFiles =>
         [.. (Profile.ProjectFiles ?? ["Directory.Build.props", Profile.GameProject, .. Profile.Libraries]).Select(FromRoot)];
 
     public string? ArtifactsPath => RestartSlot ? Path.Combine(GameFolder, "bin", "restart") : null;
+    private string SettingsFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Super.Launcher", Profile.Name);
     private string StampFolder => ArtifactsPath ?? Path.Combine(GameFolder, "obj");
-    private string ExeFile => Profile.ResolvedExeName + Platform.ExecutableSuffix;
+    public string ExeFile => Profile.ResolvedExeName + Platform.ExecutableSuffix;
 
     public string OutputFolder(string configuration) => ArtifactsPath is { } artifacts
         ? Path.Combine(artifacts, "bin", Profile.ResolvedExeName, configuration.ToLowerInvariant())
@@ -68,9 +74,14 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
     public string SourcesStampFile(string project, string configuration) =>
         Path.Combine(StampFolder, $"{project}.{configuration}.sources");
 
+    public string GameStampFile(string configuration) => SourcesStampFile("game", configuration);
+
     // A library's sources stamp: "library" for LibraryProject (as Trains has), else "library-<csproj name>".
     public string LibraryStampFile(string project, string configuration) => SourcesStampFile(
         project == Profile.LibraryProject ? "library" : "library-" + Path.GetFileNameWithoutExtension(project), configuration);
+
+    // The project a fast build runs, which builds each changed project in order (see LaunchPlan).
+    public string FastBuildProject(string configuration) => Path.Combine(StampFolder, $"fast-build.{configuration}.proj");
 
     public string RestoreStampFile => Path.Combine(StampFolder, "restore.stamp");
 
@@ -92,7 +103,8 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
 
     private string DefaultOutputFolder(string configuration) => Path.Combine(GameFolder, "bin", configuration, Profile.TargetFramework);
 
-    private string FromRoot(string relative) => Path.GetFullPath(Path.Combine(Root, relative));
+    // A path written relative to the repo, such as one in launcher.json.
+    public string FromRoot(string relative) => Path.GetFullPath(Path.Combine(Root, relative));
 
     private string ProjectFolder(string project) => FromRoot(Path.GetDirectoryName(project) ?? "");
 }

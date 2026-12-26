@@ -75,16 +75,12 @@ public sealed class LaunchSettings
                 return JsonSerializer.Deserialize<LaunchSettings>(File.ReadAllText(path), JsonOptions) ?? new LaunchSettings();
             }
         }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException || Failure.IsFile(exception))
         {
         }
 
         return new LaunchSettings();
     }
 
-    public void Save(string path)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
-    }
+    public void Save(string path) => TextFile.Write(path, JsonSerializer.Serialize(this, JsonOptions));
 }

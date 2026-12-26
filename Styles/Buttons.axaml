@@ -1,0 +1,132 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Buttons: flat, 4 px corners. The same look for ToggleButton, which the filters and title bar switches use. -->
+    <Style Selector="Button, ToggleButton">
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="16,7" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="ToolTip.ShowDelay" Value="300" />
+        <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Name="Face" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Button.AccentButton">
+        <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- A square button showing an icon geometry as its Content. The stroke follows the button's text colour. -->
+    <Style Selector="Button.IconButton">
+        <Setter Property="Padding" Value="8,7" />
+        <Setter Property="ContentTemplate">
+            <DataTemplate x:DataType="Geometry">
+                <Viewbox Width="18" Height="18">
+                    <Path Width="24" Height="24" Data="{Binding}" Stroke="{Binding $parent[Button].Foreground}"
+                          StrokeThickness="2" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Viewbox>
+            </DataTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Button:disabled, ToggleButton:disabled">
+        <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
+    </Style>
+    <Style Selector="Button:disabled /template/ Border#Bd, ToggleButton:disabled /template/ Border#Bd">
+        <Setter Property="Opacity" Value="0.6" />
+    </Style>
+
+    <!-- The switches above the log. An off one is only text, an on one is filled. -->
+    <Style Selector="ToggleButton.LogFilterButton">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+        <Setter Property="Margin" Value="0,0,6,0" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="IsChecked" Value="True" />
+    </Style>
+    <Style Selector="ToggleButton.LogFilterButton:checked">
+        <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.LogFilterButton:checked /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource FieldBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <!-- After the filters, so hover and pressed also show on a filter that is on. -->
+    <Style Selector="Button:focus /template/ Border#Bd">
+        <Setter Property="BorderBrush" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ Border#Bd, ToggleButton:pointerover /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.AccentButton:pointerover /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button:pressed, ToggleButton:pressed">
+        <Setter Property="RenderTransform" Value="none" />
+    </Style>
+    <Style Selector="Button:pressed /template/ Border#Bd, ToggleButton:pressed /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+    </Style>
+    <Style Selector="Button.AccentButton:pressed /template/ Border#Bd">
+        <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+    </Style>
+
+    <!-- One half of the title bar's Play/Stop switch. Tag True fills it: the side the game is on. -->
+    <Style Selector="Button.PlaySegment, Button.StopSegment">
+        <Setter Property="Width" Value="34" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="SegmentBd" Background="{TemplateBinding Background}">
+                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Setter Property="ContentTemplate">
+            <DataTemplate x:DataType="Geometry">
+                <Viewbox Width="12" Height="12">
+                    <Path Width="24" Height="24" Data="{Binding}" Fill="{Binding $parent[Button].Foreground}"
+                          Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2" StrokeJoin="Round" />
+                </Viewbox>
+            </DataTemplate>
+        </Setter>
+
+        <Style Selector="^:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+        </Style>
+        <Style Selector="^:pointerover /template/ Border#SegmentBd">
+            <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+        </Style>
+        <Style Selector="^:disabled">
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+    </Style>
+    <!-- The filled half: Play green, Stop grey. These come last, so a filled half beats hover. -->
+    <Style Selector="Button.PlaySegment[Tag=True]">
+        <Setter Property="Foreground" Value="{DynamicResource PanelBrush}" />
+    </Style>
+    <Style Selector="Button.PlaySegment[Tag=True] /template/ Border#SegmentBd">
+        <Setter Property="Background" Value="{DynamicResource SuccessBrush}" />
+    </Style>
+    <Style Selector="Button.StopSegment[Tag=True]">
+        <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.StopSegment[Tag=True] /template/ Border#SegmentBd">
+        <Setter Property="Background" Value="{DynamicResource FieldBrush}" />
+    </Style>
+</Styles>

@@ -25,7 +25,7 @@ public class BuildStampTests
     public void Status_Changes_When_A_Modified_File_Is_Edited_Again()
     {
         using var temp = new TempFolder();
-        string file = temp.Write(Path.Combine("src", "A.cs"), "x");
+        string file = temp.Write("src/A.cs", "x");
         string before = BuildStamp.WithFileTimes(temp.Root, " M src/A.cs\0");
         File.WriteAllText(file, "xy");
 
@@ -85,7 +85,7 @@ public class BuildStampTests
     {
         using var temp = new TempFolder();
         // In a folder that doesn't exist yet: Write makes it.
-        string file = Path.Combine(temp.Root, "obj", "x.stamp");
+        string file = temp.PathTo("obj/x.stamp");
 
         BuildStamp.Write(file, "a\nb");
 
@@ -98,7 +98,7 @@ public class BuildStampTests
         using var temp = new TempFolder();
         string file = temp.Write("a.cs", "x");
         string before = BuildStamp.Sources(temp.Root, [temp.Root]);
-        File.Move(file, Path.Combine(temp.Root, "b.cs"));
+        File.Move(file, temp.PathTo("b.cs"));
 
         Assert.NotEqual(before, BuildStamp.Sources(temp.Root, [temp.Root]));
     }
@@ -109,10 +109,32 @@ public class BuildStampTests
         using var temp = new TempFolder();
         temp.Write("a.cs", "x");
         string before = BuildStamp.Sources(temp.Root, [temp.Root]);
-        temp.Write(Path.Combine("bin", "a.dll"), "x");
-        temp.Write(Path.Combine("obj", "a.json"), "x");
+        temp.Write("bin/a.dll", "x");
+        temp.Write("obj/a.json", "x");
 
         Assert.Equal(before, BuildStamp.Sources(temp.Root, [temp.Root]));
+    }
+
+    [Fact]
+    public void Sources_Ignore_Excluded_Folders()
+    {
+        using var temp = new TempFolder();
+        temp.Write("assets/a.png", "x");
+        string[] excluded = [temp.PathTo("assets/downloads") + Path.DirectorySeparatorChar];
+        string before = BuildStamp.Sources(temp.Root, [temp.Root], excluded, []);
+        temp.Write("assets/downloads/pack/b.png", "x");
+
+        Assert.Equal(before, BuildStamp.Sources(temp.Root, [temp.Root], excluded, []));
+        Assert.NotEqual(before, BuildStamp.Sources(temp.Root, [temp.Root]));
+    }
+
+    [Fact]
+    public void Sources_With_Nothing_Excluded_Are_The_Same()
+    {
+        using var temp = new TempFolder();
+        temp.Write("a.cs", "x");
+
+        Assert.Equal(BuildStamp.Sources(temp.Root, [temp.Root], "e"), BuildStamp.Sources(temp.Root, [temp.Root], [], ["e"]));
     }
 
     [Fact]

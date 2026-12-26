@@ -184,50 +184,32 @@ public class CurveTests
     [Fact]
     public void A_File_Is_Saved_With_Its_Byte_Order_Mark_And_Line_Endings()
     {
-        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
-        try
-        {
-            string text = "{\r\n  \"bounce\": {\r\n    \"curve\": { \"keys\": [ { \"time\": 0.0, \"value\": 0.0, \"inTangent\": 0.0, \"outTangent\": 0.0 }, { \"time\": 1.0, \"value\": 1.0 } ] },\r\n    \"duration\": 0.15\r\n  }\r\n}\r\n";
-            File.WriteAllText(path, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            var file = CurveFile.Load(path);
-            var curve = Assert.Single(file.Entries);
-            Assert.Equal("bounce", curve.Label);
+        using var temp = new TempFolder();
+        string text = "{\r\n  \"bounce\": {\r\n    \"curve\": { \"keys\": [ { \"time\": 0.0, \"value\": 0.0, \"inTangent\": 0.0, \"outTangent\": 0.0 }, { \"time\": 1.0, \"value\": 1.0 } ] },\r\n    \"duration\": 0.15\r\n  }\r\n}\r\n";
+        // Starts with a byte order mark.
+        string path = temp.Write("curves.json", "\uFEFF" + text);
+        var file = CurveFile.Load(path);
+        var curve = Assert.Single(file.Entries);
+        Assert.Equal("bounce", curve.Label);
 
-            file.Set(curve.Pointer, "\"sineInOut\"");
-            file.Save();
+        file.Set(curve.Pointer, "\"sineInOut\"");
+        file.Save();
 
-            byte[] saved = File.ReadAllBytes(path);
-            Assert.Equal([0xEF, 0xBB, 0xBF], saved[..3]);
-            Assert.Equal(text.Replace(curve.Text, "\"sineInOut\""), File.ReadAllText(path));
-            Assert.False(file.ChangedOnDisk);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        byte[] saved = File.ReadAllBytes(path);
+        Assert.Equal([0xEF, 0xBB, 0xBF], saved[..3]);
+        Assert.Equal(text.Replace(curve.Text, "\"sineInOut\""), File.ReadAllText(path));
+        Assert.False(file.ChangedOnDisk);
     }
 
     [Fact]
     public void A_Curves_Tab_Names_Its_Files()
     {
-        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, GameProfile.FileName), """
-                { "name": "X", "gameProject": "x.csproj",
-                  "settings": { "tabs": [ { "name": "Curves", "kind": "curves", "files": ["data/Clips.json", "data/Game.json"] } ] } }
-                """);
+        var tab = Assert.Single(TestGame.LoadWith("""
+            "settings": { "tabs": [ { "name": "Curves", "kind": "curves", "files": ["data/Clips.json", "data/Game.json"] } ] }
+            """).Settings!.Tabs);
 
-            var tab = Assert.Single(GameProfile.Load(root).Settings!.Tabs);
-
-            Assert.Equal(SettingsKind.Curves, tab.ResolvedKind);
-            Assert.Equal(["data/Clips.json", "data/Game.json"], tab.AllFiles);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal(SettingsKind.Curves, tab.ResolvedKind);
+        Assert.Equal(["data/Clips.json", "data/Game.json"], tab.AllFiles);
     }
 
     [Fact]

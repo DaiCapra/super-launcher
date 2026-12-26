@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -82,8 +81,6 @@ internal sealed class CurveEditor
 
     public Control View => _view;
 
-    public CurveGraph Graph => _graph;
-
     // The curve at entry in file, and how it was first read, drawn behind when it has changed since.
     public void Show(string file, CurveEntry entry, string first)
     {
@@ -133,19 +130,7 @@ internal sealed class CurveEditor
     public void Play(bool play)
     {
         _seen = false;
-        if (play == _frames.IsEnabled)
-        {
-            return;
-        }
-
-        if (play)
-        {
-            _frames.Start();
-        }
-        else
-        {
-            _frames.Stop();
-        }
+        _frames.IsEnabled = play;
     }
 
     // A labelled slider in the wobble options, with its number beside it.
@@ -181,20 +166,15 @@ internal sealed class CurveEditor
         };
         var tile = new Border { Child = new StackPanel { Children = { graph, name } }, Width = 108, Margin = new Thickness(0, 0, 8, 8),
             Padding = new Thickness(6), CornerRadius = new CornerRadius(4), Background = _resources.ThemeBrush("FieldBrush"),
-            BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+            BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent };
         ToolTip.SetTip(tile, toolTip);
         tile.PointerEntered += (_, _) => _graph.Preview = _shape is null ? null : Picked(preset);
         tile.PointerExited += (_, _) => _graph.Preview = null;
-        tile.PointerReleased += (_, e) =>
+        tile.WhenClicked(() =>
         {
-            if (e.InitialPressMouseButton != MouseButton.Left)
-            {
-                return;
-            }
-
             _graph.Preview = null;
             _apply(Picked(preset), false);
-        };
+        });
         _tiles[preset] = (tile, graph);
         return tile;
     }

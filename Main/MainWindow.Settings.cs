@@ -1,30 +1,9 @@
-using System.ComponentModel;
-using System.IO;
-using Avalonia.Controls;
-
 namespace Super.Launcher;
 
 // The settings the window saves: what the Play tab's form and the rest of the window hold, loaded on start and saved
 // with each Play and Build. Also the Options tab's Defender exclusions.
 public partial class MainWindow
 {
-    private static bool IsFileError(Exception exception) => exception is IOException or UnauthorizedAccessException;
-
-    // What a run reports when a file or a process it needs fails it.
-    private static bool IsRunError(Exception exception) => IsFileError(exception) || exception is Win32Exception;
-
-    // Deletes a file that is only housekeeping: nothing to clear, or nothing that can be, is fine.
-    private static void TryDelete(string file)
-    {
-        try
-        {
-            File.Delete(file);
-        }
-        catch (Exception exception) when (IsFileError(exception))
-        {
-        }
-    }
-
     private async void ChangeExclusionsAsync(bool add)
     {
         AddExclusionsButton.IsEnabled = RemoveExclusionsButton.IsEnabled = false;
@@ -55,15 +34,7 @@ public partial class MainWindow
         LogPanel.ShowWarnings = settings.ShowLogWarnings;
         LogPanel.ShowErrors = settings.ShowLogErrors;
         ShowStartEnabled();
-        _showingRecorder = true;
-        RecordFolderBox.Text = settings.RecordFolder;
-        RecordNameBox.Text = settings.RecordFileName;
-        RecordHeightBox.ItemsSource = RecorderOutput.Heights.Select(RecorderOutput.HeightName).ToArray();
-        RecordHeightBox.SelectedIndex = Array.IndexOf(RecorderOutput.Heights, RecorderOutput.Height(settings.RecordHeight));
-        RecordFpsBox.ItemsSource = RecorderOutput.FrameRates;
-        RecordFpsBox.SelectedItem = RecorderOutput.FrameRate(settings.RecordFramesPerSecond);
-        _showingRecorder = false;
-        ShowRecordPreview();
+        ShowRecorder(settings);
     }
 
     // The Play tab's form, with what the rest of the window holds.
@@ -71,15 +42,12 @@ public partial class MainWindow
     {
         var settings = LaunchForm.Read();
         settings.Start = StartBox.SelectedValue is StartKind start ? start : StartKind.QuickStart;
-        settings.CoverTaskbar = CoverTaskbarBox.IsChecked == true;
+        settings.CoverTaskbar = CoverTaskbar;
         settings.ShowLogInfo = LogPanel.ShowInfo;
         settings.ShowLogWarnings = LogPanel.ShowWarnings;
         settings.ShowLogErrors = LogPanel.ShowErrors;
         settings.SettingsTab = SettingsView?.ActiveTab ?? "";
-        settings.RecordFolder = (RecordFolderBox.Text ?? "").Trim();
-        settings.RecordFileName = (RecordNameBox.Text ?? "").Trim();
-        settings.RecordFramesPerSecond = RecordFpsBox.SelectedItem is int rate ? rate : 60;
-        settings.RecordHeight = RecordHeight();
+        ReadRecorder(settings);
         return settings;
     }
 
@@ -97,7 +65,7 @@ public partial class MainWindow
         {
             ReadSettings().Save(_paths.SettingsFile);
         }
-        catch (Exception e) when (IsFileError(e))
+        catch (Exception e) when (Failure.IsFile(e))
         {
             _log.Add($"Couldn't save settings: {e.Message}", LogKind.Warning);
         }

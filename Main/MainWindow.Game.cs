@@ -14,6 +14,9 @@ public partial class MainWindow
     // Whether the game opens inside the Game tab. Only Windows can; elsewhere the box is ignored.
     private bool Embeds => LaunchForm.EmbedsGame && GameHost.IsSupported;
 
+    // Whether a game builds, starts or runs.
+    private bool Playing => _busy || _game is not null;
+
     private void FocusGameIfSelected()
     {
         if (GameTab.IsChecked == true)
@@ -21,6 +24,9 @@ public partial class MainWindow
             GameHost.FocusGame();
         }
     }
+
+    // Once the window has handled the click or activation, which moves the focus itself.
+    private void FocusGameSoon() => Dispatcher.UIThread.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
 
     // Shows the Game tab's host while a game's window is in it, and hides it the moment the window goes, so the view
     // clears as soon as the game starts closing. Runs while a game does, and once more after it ends.
@@ -67,21 +73,20 @@ public partial class MainWindow
         {
             if (muted)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_paths.GameMuteFile)!);
-                File.WriteAllText(_paths.GameMuteFile, "");
+                TextFile.Write(_paths.GameMuteFile, "");
             }
             else
             {
                 File.Delete(_paths.GameMuteFile);
             }
         }
-        catch (Exception exception) when (IsFileError(exception))
+        catch (Exception exception) when (Failure.IsFile(exception))
         {
             GameMuteButton.IsChecked = File.Exists(_paths.GameMuteFile);
             _log.Add($"Couldn't change game sound: {exception.Message}", LogKind.Warning);
         }
 
-        Dispatcher.UIThread.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+        FocusGameSoon();
     }
 
     // With Play in launcher on, the game opens its window inside the Game tab's host, which must be on screen to have
@@ -126,7 +131,7 @@ public partial class MainWindow
     // footer's Build button turns into Stop then.
     private void ShowGamePlaying()
     {
-        bool playing = _busy || _game is not null;
+        bool playing = Playing;
         GamePlayButton.Tag = playing;
         GameStopButton.Tag = !playing;
         BuildButton.Content = playing ? "Stop" : "Build";
@@ -134,7 +139,7 @@ public partial class MainWindow
         BuildButton.IsEnabled = playing ? _canStop : true;
         // A game that ends finishes its video by itself.
         GameRecordButton.IsEnabled = _game is not null;
-        if (_game is null && _recordingVideo is not null)
+        if (_game is null && _recording.Video is not null)
         {
             EndRecording();
         }

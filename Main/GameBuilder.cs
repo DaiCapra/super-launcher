@@ -17,6 +17,9 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
 
     public void RequestStop() => StopRequested = true;
 
+    // The status a run ends on: Stopped if Stop was pressed, else status.
+    public string StatusUnlessStopped(string status) => StopRequested ? "Stopped" : status;
+
     // Kills the running step, which can take a moment.
     public Task KillStepAsync()
     {
@@ -30,7 +33,7 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
     public async Task<RepoPaths> FreeSlotAsync(string configuration)
     {
         string usualFolder = (paths with { RestartSlot = false }).OutputFolder(configuration);
-        if (!await Task.Run(() => RunningProcess.RunsFrom(paths.Profile.ResolvedExeName + Platform.ExecutableSuffix, usualFolder)))
+        if (!await Task.Run(() => RunningProcess.RunsFrom(paths.ExeFile, usualFolder)))
         {
             return paths with { RestartSlot = false };
         }
@@ -94,53 +97,86 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
             {
                 return false;
             }
+
             showStep?.Invoke(step.Label);
-            log.Add($"{step.Label}: {step}", LogKind.Step);
-            RunningProcess running;
-            try
+            if (!await RunStepAsync(step, plan))
             {
-                // A quiet step still shows warnings, such as MSBuild retrying a copy onto a locked DLL.
-                running = RunningProcess.Start(step, line =>
-                {
-                    if (!step.Quiet || LogLine.Classify(line) == LogKind.Warning)
-                    {
-                        log.AddOutput(line);
-                    }
-                });
-            }
-            catch (Win32Exception exception)
-            {
-                log.Add($"Couldn't start {step.FileName}: {exception.Message}", LogKind.Error);
                 return false;
             }
+        }
 
-            _step = running;
-            var time = Stopwatch.StartNew();
-            int code = await running.WaitAsync();
+        return true;
+    }
+
+    // Starts command as the step that Stop kills, and waits for its exit code. Null when it ran past limit and was killed.
+    public async Task<int?> RunAsync(Command command, Action<string> onLine, TimeSpan? limit = null)
+    {
+        log.Add($"{command.Label}: {command}", LogKind.Step);
+        var running = RunningProcess.Start(command, onLine);
+        _step = running;
+        try
+        {
+            return await running.WaitAsync().WaitAsync(limit ?? Timeout.InfiniteTimeSpan);
+        }
+        catch (TimeoutException)
+        {
+            running.Kill();
+            return null;
+        }
+        finally
+        {
             _step = null;
-            if (StopRequested)
+        }
+    }
+
+    private async Task<bool> RunStepAsync(Command step, LaunchPlan? plan)
+    {
+        var time = Stopwatch.StartNew();
+        int? code;
+        try
+        {
+            foreach (var (file, text) in step.Files ?? new Dictionary<string, string>())
             {
-                log.Add("Stopped", LogKind.Warning);
-                return false;
+                TextFile.Write(file, text);
             }
 
-            log.Add($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
-
-            if (code != 0)
+            // A quiet step still shows warnings, such as MSBuild retrying a copy onto a locked DLL.
+            code = await RunAsync(step, line =>
             {
-                log.Add($"{step.Label} failed with code {code}", step.Quiet ? LogKind.Warning : LogKind.Error);
-                return false;
-            }
+                if (!step.Quiet || LogLine.Classify(line) == LogKind.Warning)
+                {
+                    log.AddOutput(line);
+                }
+            });
+        }
+        catch (Exception exception) when (Failure.IsRun(exception))
+        {
+            log.Add($"Couldn't start {step.FileName}: {exception.Message}", LogKind.Error);
+            return false;
+        }
 
-            if (step.WritesStamp && plan is not null)
-            {
-                BuildStamp.Write(plan.StampFile, plan.Stamp);
-            }
+        if (StopRequested)
+        {
+            log.Add("Stopped", LogKind.Warning);
+            return false;
+        }
 
-            foreach (var (file, stamp) in step.SourceStamps ?? new Dictionary<string, string>())
-            {
-                BuildStamp.Write(file, stamp);
-            }
+        log.Add($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
+
+        if (code != 0)
+        {
+            log.Add($"{step.Label} failed with code {code}", step.Quiet ? LogKind.Warning : LogKind.Error);
+            return false;
+        }
+
+        if (step.WritesStamp && plan is not null)
+        {
+            BuildStamp.Write(plan.StampFile, plan.Stamp);
+        }
+
+        foreach (var (file, stamp) in step.SourceStamps ?? new Dictionary<string, string>())
+        {
+            BuildStamp.Write(file, stamp);
         }
 
         return true;
@@ -162,35 +198,4 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
 
         throw new IOException("Games are running from both run folders. Close one and try again.");
     });
-
-    // One hidden frame from the published exe. It must exit 0 within two minutes.
-    public async Task<bool> SmokeTestAsync(Command command)
-    {
-        log.Add($"{command.Label}: {command}", LogKind.Step);
-        var running = RunningProcess.Start(command, line => log.AddOutput(line));
-        _step = running;
-        var wait = running.WaitAsync();
-        bool finished = await Task.WhenAny(wait, Task.Delay(TimeSpan.FromMinutes(2))) == wait;
-        _step = null;
-        if (!finished)
-        {
-            running.Kill();
-            log.Add("Smoke test took over two minutes", LogKind.Error);
-            return false;
-        }
-
-        if (StopRequested)
-        {
-            return false;
-        }
-
-        if (wait.Result != 0)
-        {
-            log.Add($"Smoke test failed with code {wait.Result}", LogKind.Error);
-            return false;
-        }
-
-        log.Add("Smoke test passed", LogKind.Success);
-        return true;
-    }
 }

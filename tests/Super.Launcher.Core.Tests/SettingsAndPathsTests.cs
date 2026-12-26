@@ -1,15 +1,25 @@
+using System.Text.Json;
+
 using static Super.Launcher.Tests.TestPaths;
 
 namespace Super.Launcher.Tests;
 
 public class SettingsAndPathsTests
 {
+    private static readonly RepoPaths Erdenstone = new(P(@"C:\repo\erdenstone"), new GameProfile
+    {
+        Name = "Erdenstone",
+        GameProject = "src/Erdenstone/Erdenstone.csproj",
+        LibraryProject = "src/Core/Core.csproj",
+        LibraryProjects = ["src/EventBus/EventBus.csproj", "src/Terminal/Terminal.csproj"],
+    });
+
     [Fact]
     public void Settings_Round_Trip()
     {
         using var temp = new TempFolder();
         // In a folder that doesn't exist yet: Save makes it.
-        string file = Path.Combine(temp.Root, "Trains", "settings.json");
+        string file = temp.PathTo("Trains/settings.json");
         new LaunchSettings
         {
             Mode = LaunchMode.LoadSave,
@@ -75,7 +85,7 @@ public class SettingsAndPathsTests
     {
         using var repo = new TempFolder();
         repo.Write(GameProfile.FileName, "{}");
-        string deep = Directory.CreateDirectory(Path.Combine(repo.Root, "launcher", "bin", "Debug")).FullName;
+        string deep = Directory.CreateDirectory(repo.PathTo("launcher/bin/Debug")).FullName;
 
         Assert.Equal(repo.Root, RepoPaths.FindRoot(deep));
     }
@@ -83,15 +93,14 @@ public class SettingsAndPathsTests
     [Fact]
     public void Profile_Needs_A_Name_And_Game_Project()
     {
-        Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("{ \"name\": \"X\" }"));
+        Assert.ThrowsAny<JsonException>(() => TestGame.Load("""{ "name": "X" }"""));
     }
 
     [Fact]
     public void Profile_Reads_Configurations()
     {
-        var configuration = Assert.Single(TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj",
-              "configurations": [ { "name": "Lake", "description": "Water", "arguments": ["--scenario", "lake"], "mode": "Run", "seed": "42" } ] }
+        var configuration = Assert.Single(TestGame.LoadWith("""
+            "configurations": [ { "name": "Lake", "description": "Water", "arguments": ["--scenario", "lake"], "mode": "Run", "seed": "42" } ]
             """).Configurations);
 
         Assert.Equal("Lake", configuration.Name);
@@ -104,11 +113,10 @@ public class SettingsAndPathsTests
     [Fact]
     public void Profile_Reads_Settings_Tabs()
     {
-        var settings = TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj",
-              "settings": {
-                "tabs": [ { "name": "Game", "file": "game.json", "tips": { "level": "How fine.", "audio.mode": "Channels." } }, { "name": "Dev", "file": "dev.json", "overrides": "game.json" } ],
-                "choices": { "level": ["Low", "High"], "audio.mode": ["Mono"] } } }
+        var settings = TestGame.LoadWith("""
+            "settings": {
+              "tabs": [ { "name": "Game", "file": "game.json", "tips": { "level": "How fine.", "audio.mode": "Channels." } }, { "name": "Dev", "file": "dev.json", "overrides": "game.json" } ],
+              "choices": { "level": ["Low", "High"], "audio.mode": ["Mono"] } }
             """).Settings!;
 
         Assert.Equal([SettingsKind.File, SettingsKind.Overrides], settings.Tabs.Select(tab => tab.ResolvedKind));
@@ -122,22 +130,22 @@ public class SettingsAndPathsTests
         Assert.Null(settings.Tabs[1].TipFor("graphics.level"));
     }
 
-    [Fact]
-    public void Profile_Refuses_A_Settings_Tab_Without_A_File()
+    [Theory]
+    [InlineData(""" "settings": { "tabs": [ { "name": "Game" } ] } """, "every settings tab needs")]
+    [InlineData(""" "switches": [ { "name": "Stats" }, { "name": "Stats" } ] """, "two switches are named \"Stats\"")]
+    [InlineData(""" "configurations": [ { "name": "Lake" }, { "name": "Lake" } ] """, "two configurations are named \"Lake\"")]
+    public void Profile_Refuses_An_Incomplete_Tab_And_Two_Of_One_Name(string entries, string message)
     {
-        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj", "settings": { "tabs": [ { "name": "Game" } ] } }
-            """));
+        var error = Assert.ThrowsAny<JsonException>(() => TestGame.LoadWith(entries));
 
-        Assert.Contains("every settings tab needs", error.Message);
+        Assert.Contains(message, error.Message);
     }
 
     [Fact]
     public void Profile_Reads_Switches()
     {
-        var item = Assert.Single(TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj",
-              "switches": [ { "name": "Stats", "description": "Frame times", "arguments": ["--stats"] } ] }
+        var item = Assert.Single(TestGame.LoadWith("""
+            "switches": [ { "name": "Stats", "description": "Frame times", "arguments": ["--stats"] } ]
             """).Switches);
 
         Assert.Equal("Stats", item.Name);
@@ -148,32 +156,12 @@ public class SettingsAndPathsTests
     [Fact]
     public void Profile_Reads_Renderers()
     {
-        var renderer = Assert.Single(TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj", "renderers": [ { "name": "Vulkan", "arguments": ["--gpu", "vulkan"] } ] }
+        var renderer = Assert.Single(TestGame.LoadWith("""
+            "renderers": [ { "name": "Vulkan", "arguments": ["--gpu", "vulkan"] } ]
             """).Renderers);
 
         Assert.Equal("Vulkan", renderer.Name);
         Assert.Equal(["--gpu", "vulkan"], renderer.Arguments);
-    }
-
-    [Fact]
-    public void Profile_Refuses_Two_Switches_With_One_Name()
-    {
-        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj", "switches": [ { "name": "Stats" }, { "name": "Stats" } ] }
-            """));
-
-        Assert.Contains("two switches are named \"Stats\"", error.Message);
-    }
-
-    [Fact]
-    public void Profile_Refuses_Two_Configurations_With_One_Name()
-    {
-        var error = Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load("""
-            { "name": "X", "gameProject": "x.csproj", "configurations": [ { "name": "Lake" }, { "name": "Lake" } ] }
-            """));
-
-        Assert.Contains("two configurations are named \"Lake\"", error.Message);
     }
 
     [Fact]
@@ -194,18 +182,9 @@ public class SettingsAndPathsTests
     [Fact]
     public void Library_Projects_Follow_The_Library_Project_In_Order()
     {
-        var profile = new GameProfile
-        {
-            Name = "Erdenstone",
-            GameProject = "src/Erdenstone/Erdenstone.csproj",
-            LibraryProject = "src/Core/Core.csproj",
-            LibraryProjects = ["src/EventBus/EventBus.csproj", "src/Terminal/Terminal.csproj"],
-        };
-        var paths = new RepoPaths(P(@"C:\repo\erdenstone"), profile);
-
         Assert.Equal(
             [P(@"C:\repo\erdenstone\src\Core"), P(@"C:\repo\erdenstone\src\EventBus"), P(@"C:\repo\erdenstone\src\Terminal")],
-            paths.LibraryFolders);
+            Erdenstone.LibraryFolders);
         Assert.Equal(
             [
                 P(@"C:\repo\erdenstone\Directory.Build.props"),
@@ -214,23 +193,14 @@ public class SettingsAndPathsTests
                 P(@"C:\repo\erdenstone\src\EventBus\EventBus.csproj"),
                 P(@"C:\repo\erdenstone\src\Terminal\Terminal.csproj"),
             ],
-            paths.ProjectFiles);
+            Erdenstone.ProjectFiles);
     }
 
     [Fact]
     public void Library_Stamps_Keep_Trains_Name_For_LibraryProject()
     {
-        var profile = new GameProfile
-        {
-            Name = "Erdenstone",
-            GameProject = "src/Erdenstone/Erdenstone.csproj",
-            LibraryProject = "src/Core/Core.csproj",
-            LibraryProjects = ["src/EventBus/EventBus.csproj"],
-        };
-        var paths = new RepoPaths(P(@"C:\repo\erdenstone"), profile);
-
-        Assert.Equal(paths.SourcesStampFile("library", "Debug"), paths.LibraryStampFile("src/Core/Core.csproj", "Debug"));
-        Assert.Equal(paths.SourcesStampFile("library-EventBus", "Release"), paths.LibraryStampFile("src/EventBus/EventBus.csproj", "Release"));
+        Assert.Equal(Erdenstone.SourcesStampFile("library", "Debug"), Erdenstone.LibraryStampFile("src/Core/Core.csproj", "Debug"));
+        Assert.Equal(Erdenstone.SourcesStampFile("library-EventBus", "Release"), Erdenstone.LibraryStampFile("src/EventBus/EventBus.csproj", "Release"));
     }
 
     [Theory]

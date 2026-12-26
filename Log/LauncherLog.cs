@@ -24,9 +24,6 @@ internal sealed class LauncherLog
     // The kind of each line in the box, in order: the history lines that the filters let through.
     private readonly List<LogKind> _shown = [];
 
-    // How many of the log's lines are warnings and errors. The rest are info.
-    private int _warningLines;
-    private int _errorLines;
     private bool _lockHintShown;
 
     public LauncherLog(LogPanel panel, bool toConsole = false)
@@ -35,7 +32,7 @@ internal sealed class LauncherLog
         ToConsole = toConsole;
         panel.Box.Document.UndoStack.SizeLimit = 0;
         panel.Box.TextArea.TextView.LineTransformers.Add(new LogColorizer(KindOfLine, BrushFor));
-        foreach (var filter in new[] { panel.InfoFilter, panel.WarningsFilter, panel.ErrorsFilter })
+        foreach (var filter in panel.Filters)
         {
             filter.IsCheckedChanged += (_, _) => Refilter();
         }
@@ -80,9 +77,12 @@ internal sealed class LauncherLog
         {
             _history.Clear();
             _shown.Clear();
-            _warningLines = 0;
-            _errorLines = 0;
-            ShowCounts();
+            foreach (var filter in _panel.Filters)
+            {
+                filter.Lines = 0;
+                filter.ShowLines();
+            }
+
             _panel.Box.Document.Text = "";
         });
     }
@@ -97,11 +97,7 @@ internal sealed class LauncherLog
     // Turns the errors filter on if it's off and scrolls to the end, where the error is.
     public void ShowErrors() => OnUiThread(() =>
     {
-        if (_panel.ErrorsFilter.IsChecked != true)
-        {
-            _panel.ErrorsFilter.IsChecked = true;
-        }
-
+        _panel.ShowErrors = true;
         Dispatcher.UIThread.Post(_panel.ScrollToEnd, DispatcherPriority.Loaded);
     });
 
@@ -137,45 +133,57 @@ internal sealed class LauncherLog
         }
 
         bool atEnd = _panel.IsAtEnd();
-        var document = _panel.Box.Document;
-        int shownBefore = _shown.Count;
         var added = new StringBuilder();
-        int addedLines = 0;
         for (int i = 0; i < MaxLinesPerFlush && _pending.TryDequeue(out var line); i++)
         {
             _history.Enqueue(line);
-            Count(line.Kind, 1);
-            if (IsVisible(line.Kind))
+            var filter = _panel.FilterFor(line.Kind);
+            filter.Lines++;
+            if (filter.IsOn)
             {
-                if (shownBefore + addedLines > 0)
-                {
-                    added.Append('\n');
-                }
-
-                added.Append(OneLine(line.Text));
-                _shown.Add(line.Kind);
-                addedLines++;
+                AppendShown(added, line);
             }
         }
 
-        // The oldest lines go once the history is full; the ones of them in the box are the first lines of it.
+        UpdateBox(added.ToString(), DropOldLines());
+        foreach (var filter in _panel.Filters)
+        {
+            filter.ShowLines();
+        }
+
+        if (atEnd)
+        {
+            _panel.ScrollToEnd();
+        }
+    }
+
+    // The oldest lines go once the history is full. Returns how many of them are in the box: the first lines of it.
+    private int DropOldLines()
+    {
         int trimmed = 0;
         while (_history.Count > MaxLines)
         {
-            var old = _history.Dequeue();
-            Count(old.Kind, -1);
-            if (IsVisible(old.Kind))
+            var filter = _panel.FilterFor(_history.Dequeue().Kind);
+            filter.Lines--;
+            if (filter.IsOn)
             {
                 trimmed++;
             }
         }
 
+        return trimmed;
+    }
+
+    // Adds text to the end of the box and takes the first trimmed lines off it.
+    private void UpdateBox(string added, int trimmed)
+    {
+        var document = _panel.Box.Document;
         document.BeginUpdate();
         try
         {
             if (added.Length > 0)
             {
-                document.Insert(document.TextLength, added.ToString());
+                document.Insert(document.TextLength, added);
             }
 
             if (trimmed > 0)
@@ -197,12 +205,6 @@ internal sealed class LauncherLog
         {
             document.EndUpdate();
         }
-
-        ShowCounts();
-        if (atEnd)
-        {
-            _panel.ScrollToEnd();
-        }
     }
 
     private void Refilter()
@@ -211,15 +213,9 @@ internal sealed class LauncherLog
         double offset = _panel.VerticalOffset;
         var text = new StringBuilder();
         _shown.Clear();
-        foreach (var line in _history.Where(line => IsVisible(line.Kind)))
+        foreach (var line in _history.Where(line => _panel.FilterFor(line.Kind).IsOn))
         {
-            if (_shown.Count > 0)
-            {
-                text.Append('\n');
-            }
-
-            text.Append(OneLine(line.Text));
-            _shown.Add(line.Kind);
+            AppendShown(text, line);
         }
 
         _panel.Box.Document.Text = text.ToString();
@@ -233,6 +229,18 @@ internal sealed class LauncherLog
         }
     }
 
+    // Adds a line to the text on its way to the box, and its kind to the list beside it.
+    private void AppendShown(StringBuilder text, LogLine line)
+    {
+        if (_shown.Count > 0)
+        {
+            text.Append('\n');
+        }
+
+        text.Append(OneLine(line.Text));
+        _shown.Add(line.Kind);
+    }
+
     // A long line is cut, and a line break inside one would make two lines of the box, which the kinds list counts as one.
     private static string OneLine(string text)
     {
@@ -243,33 +251,6 @@ internal sealed class LauncherLog
 
         return text.Contains('\n') || text.Contains('\r') ? text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ') : text;
     }
-
-    private void Count(LogKind kind, int change)
-    {
-        if (kind == LogKind.Warning)
-        {
-            _warningLines += change;
-        }
-        else if (kind == LogKind.Error)
-        {
-            _errorLines += change;
-        }
-    }
-
-    // The number beside each filter's icon: the lines of its kind in the log, shown or not.
-    private void ShowCounts()
-    {
-        _panel.InfoCount.Text = (_history.Count - _warningLines - _errorLines).ToString();
-        _panel.WarningsCount.Text = _warningLines.ToString();
-        _panel.ErrorsCount.Text = _errorLines.ToString();
-    }
-
-    private bool IsVisible(LogKind kind) => kind switch
-    {
-        LogKind.Warning => _panel.WarningsFilter.IsChecked == true,
-        LogKind.Error => _panel.ErrorsFilter.IsChecked == true,
-        _ => _panel.InfoFilter.IsChecked == true,
-    };
 
     private LogKind? KindOfLine(int lineNumber) => lineNumber >= 1 && lineNumber <= _shown.Count ? _shown[lineNumber - 1] : null;
 

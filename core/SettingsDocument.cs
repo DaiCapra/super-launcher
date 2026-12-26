@@ -103,7 +103,7 @@ public sealed partial class SettingsDocument
     // field takes only whole numbers, since the game reads it into an int. A decimal comma ("0,1") is read as a point.
     public static JsonNode? Number(string text, JsonNode? current)
     {
-        bool whole = current is JsonValue value && value.GetValueKind() == JsonValueKind.Number && IsWhole(value.ToJsonString());
+        bool whole = current.IsNumber() && IsWhole(current.ToJsonString());
         text = whole ? text.Trim() : text.Trim().Replace(',', '.');
         bool ok = whole
             ? long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _)
@@ -120,7 +120,7 @@ public sealed partial class SettingsDocument
 
     internal static JsonNode? MultiplyNumber(string factor, JsonNode? current)
     {
-        if (current?.GetValueKind() != JsonValueKind.Number)
+        if (!current.IsNumber())
         {
             return null;
         }
@@ -159,11 +159,11 @@ public sealed partial class SettingsDocument
     public static bool IsLeaf(JsonNode? node) => node is not JsonObject value || IsColor(value);
 
     public static bool IsColor(JsonNode? node) => node is JsonObject value && value.Count == 4
-        && new[] { "r", "g", "b", "a" }.All(key => value[key] is JsonValue part && part.GetValueKind() == JsonValueKind.Number);
+        && new[] { "r", "g", "b", "a" }.All(key => value[key].IsNumber());
 
     // A short array of numbers, such as a size or a position: edited as a row of boxes and written on one line.
     public static bool IsVector(JsonNode? node) => node is JsonArray { Count: >= 2 and <= 4 } list
-        && list.All(item => item is JsonValue value && value.GetValueKind() == JsonValueKind.Number);
+        && list.All(item => item.IsNumber());
 
     // An array of colours, edited as swatches.
     public static bool IsPalette(JsonNode? node) => node is JsonArray { Count: > 0 } list && list.All(IsColor);
@@ -188,20 +188,18 @@ public sealed partial class SettingsDocument
         JsonObject parent = Root;
         foreach (string key in path.Split('.')[..^1])
         {
-            if (parent[key] is JsonObject child)
+            if (parent[key] is not JsonObject child)
             {
-                parent = child;
+                if (!create)
+                {
+                    return null;
+                }
+
+                child = new JsonObject();
+                parent[key] = child;
             }
-            else if (create)
-            {
-                var made = new JsonObject();
-                parent[key] = made;
-                parent = made;
-            }
-            else
-            {
-                return null;
-            }
+
+            parent = child;
         }
 
         return parent;

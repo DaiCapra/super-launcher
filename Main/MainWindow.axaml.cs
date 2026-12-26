@@ -8,7 +8,8 @@ namespace Super.Launcher;
 
 // The window's own behaviour: its title, the title bar, maximizing, which tab's view shows, the commands from outside
 // and closing. The rest is in the MainWindow.*.cs files: Run (build, play, stop), Game (the Game tab), Record (the
-// Record button and Recorder tab), Settings (the saved settings, Options) and Publish (Build exe and the footer).
+// Record button and Recorder tab), Settings (the saved settings, Options) and Publish (Build exe and the footer). What
+// needs no window is in classes of its own: GameBuilder, ExeBuilder, GameRecording and RunningGame.
 public partial class MainWindow : Window
 {
     private readonly RepoPaths _paths;
@@ -17,24 +18,21 @@ public partial class MainWindow : Window
     private readonly MaximizedBounds _maximizedBounds;
     private readonly DispatcherTimer _gameView;
     private readonly TaskbarStatus _taskbar;
-    private readonly GameShortcut? _shortcut;
-
     private readonly GameBuilder _builder;
+    private readonly GameRecording _recording;
+
+    // Sees the game end its recording by itself. Runs while one is on.
+    private readonly DispatcherTimer _recordWatch;
 
     private RunningGame? _game;
     private RunningGame? _restartingGame;
-    private TaskCompletionSource<bool>? _restartSave;
     private bool _busy;
 
     // Whether Stop would stop something now: a step or a game. The footer's Build button is Stop while one runs.
     private bool _canStop;
 
-    // The video the running game records, while the Record button is on, and the timer that sees the game end it.
-    private string? _recordingVideo;
-
     // While the Recorder tab's fields are being filled in, which mustn't count as an edit.
     private bool _showingRecorder;
-    private readonly DispatcherTimer _recordWatch;
 
     // Set by --background, for tests that drive the launcher while someone uses the desktop: the window opens off
     // screen without taking focus or a taskbar button, the game it holds never gets the keyboard, settings aren't
@@ -49,16 +47,13 @@ public partial class MainWindow : Window
         _log = LogPanel.Log;
         _log.ToConsole = background;
         _builder = new GameBuilder(paths, _log);
+        _recording = new GameRecording(paths);
+        _recordWatch = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => WatchRecording());
         _spinner = new LoadingSpinner(GameLoading, GameLoadingTime);
         _taskbar = new TaskbarStatus(this);
-        // A filter is saved when clicked: a launcher that's killed, as a rebuild does, never gets to save on closing.
-        foreach (var filter in new[] { LogPanel.InfoFilter, LogPanel.WarningsFilter, LogPanel.ErrorsFilter })
-        {
-            filter.Click += (_, _) => SaveSettings();
-        }
 
         WindowCaption.Install(this, TitleBar, MinimizeButton, MaximizeButton, CloseWindowButton);
-        WireButtons();
+        WireControls();
         ShowGamePlaying();
         if (!OperatingSystem.IsWindows())
         {
@@ -70,85 +65,21 @@ public partial class MainWindow : Window
 
         if (background)
         {
-            ShowActivated = false;
-            ShowInTaskbar = false;
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Position = new PixelPoint(-20000, -20000);
-            GameHost.TakesFocus = false;
-            StandardInputCommands.Listen(Dispatcher.UIThread, new Dictionary<string, Action>(TabCommands())
-            {
-                ["play"] = () => StartPlay(),
-                ["stop"] = () => Stop(),
-                ["build"] = () => StartBuild(),
-            }, command => _log.Add($"Unknown command: {command}", LogKind.Warning));
+            StayInBackground();
         }
         else
         {
-            // A background launcher is driven over standard input, and leaves the pipe to the one on screen.
-            // The pipe goes with the process, which ends when this window closes.
-            RemoteControl.Listen(RemoteControl.PipeName(paths.Root),
-                (command, write) => Dispatcher.UIThread.InvokeAsync(() => RunCommandAsync(command, write)), CancellationToken.None);
-            // The Game tab can lack keyboard focus even after its native game window closes, and a game window that has it
-            // never shows the launcher the keys: a system-wide hook sees them.
-            if (OperatingSystem.IsWindows())
-            {
-                try
-                {
-                    var shortcut = new GameShortcut(() => TryGetPlatformHandle()?.Handle ?? IntPtr.Zero, () => GameTab.IsChecked == true, TogglePlay, SwitchTab);
-                    _shortcut = shortcut;
-                    Closed += (_, _) => shortcut.Dispose();
-                }
-                catch (System.ComponentModel.Win32Exception)
-                {
-                    // No hook: the window's own key handling below does what it can.
-                }
-            }
+            ListenForCommands();
+            InstallShortcut();
         }
 
-        // Where there is no hook the window sees the keys itself; with one, a key it swallows never gets here.
-        // Tunnelled, so a text box doesn't take Ctrl+Tab first.
-        AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
-
-        // Tunnelled too: the log's editor marks every typed character as handled, though it is read-only.
-        AddHandler(TextInputEvent, OnTextInput, RoutingStrategies.Tunnel);
-        // A game that showed while the launcher was behind another app didn't get the keyboard then, so it gets it
-        // when the launcher comes back. After the window has restored its own focus, which activation does first.
-        Activated += (_, _) => Dispatcher.UIThread.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
-        Title = $"{paths.Profile.Name} Launcher";
-        TitleText.Text = Title;
-        ToolTip.SetTip(BuildExeButton, $"Publish a self-contained Release build to dist/{paths.Profile.Name}, smoke test it and zip it.");
-        LaunchForm.Load(paths.Profile);
-        LaunchForm.ModeChanged += ShowStartEnabled;
-        LaunchForm.ConfigurationPicked += OnConfigurationPicked;
-        var saved = LaunchSettings.Load(paths.SettingsFile);
-        ShowSettings(saved);
-        if (paths.Profile.Settings is { Tabs.Length: > 0 } settingsProfile)
-        {
-            SettingsTab.IsVisible = true;
-            SettingsView.Load(paths.Root, settingsProfile, saved.SettingsTab);
-            SettingsView.TabChanged += SaveSettings;
-            SettingsView.Files!.Failed += message => _log.Add(message, LogKind.Warning);
-        }
-
-        if (paths.Profile.Recordings is { } recordingsProfile)
-        {
-            RecordingsTab.IsVisible = true;
-            RecordingsView.Load(paths, recordingsProfile);
-            Closed += (_, _) => RecordingsView.Close();
-        }
-
-        ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(paths);
-        StartBox.IsVisible = paths.Profile.Starts is not null;
-        GameMuteButton.IsVisible = paths.Profile.GameSoundToggle && !background;
-        GameMuteButton.IsChecked = File.Exists(paths.GameMuteFile);
-        GameRecordButton.IsVisible = paths.GameRecordFolder is not null && !background;
-        RecorderTab.IsVisible = GameRecordButton.IsVisible;
-        _recordWatch = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => WatchRecording());
+        WireKeys();
+        ShowProfile();
         // A launcher that was killed while recording left its marker, which the next game would record to.
         EndRecording();
-        DeleteOpenMarker();
+        TryDelete(_recording.OpenFile);
 
-        _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbarBox.IsChecked == true);
+        _maximizedBounds = new MaximizedBounds(this, () => CoverTaskbar);
         CoverTaskbarBox.IsCheckedChanged += OnCoverTaskbarChanged;
         // Opens maximized; restoring gives the XAML's size, centred. A background window stays off screen.
         if (!background)
@@ -175,8 +106,118 @@ public partial class MainWindow : Window
         set => CoverTaskbarBox.IsChecked = value;
     }
 
-    private void WireButtons()
+    // Each tab with its view, in the order OnTabChanged shows them. The name is the one commands use: "tab play".
+    private (string Name, RadioButton Button, Control View)[] Tabs =>
+    [
+        ("play", PlayTab, PlayView),
+        ("game", GameTab, GameView),
+        ("options", OptionsTab, OptionsView),
+        ("recorder", RecorderTab, RecorderView),
+        ("settings", SettingsTab, SettingsView),
+        ("recordings", RecordingsTab, RecordingsView),
+    ];
+
+    // Off screen, without taking focus or a taskbar button, and driven over standard input.
+    private void StayInBackground()
     {
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Position = new PixelPoint(-20000, -20000);
+        GameHost.TakesFocus = false;
+        StandardInputCommands.Listen(Dispatcher.UIThread, new Dictionary<string, Action>(TabCommands())
+        {
+            ["play"] = () => StartPlay(),
+            ["stop"] = () => Stop(),
+            ["build"] = () => StartBuild(),
+        }, command => _log.Add($"Unknown command: {command}", LogKind.Warning));
+    }
+
+    // A background launcher is driven over standard input, and leaves the pipe to the one on screen.
+    // The pipe goes with the process, which ends when this window closes.
+    private void ListenForCommands() => RemoteControl.Listen(RemoteControl.PipeName(_paths.Root),
+        (command, write) => Dispatcher.UIThread.InvokeAsync(() => RunCommandAsync(command, write)), CancellationToken.None);
+
+    // The Game tab can lack keyboard focus even after its native game window closes, and a game window that has it
+    // never shows the launcher the keys: a system-wide hook sees them.
+    private void InstallShortcut()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            var shortcut = new GameShortcut(() => TryGetPlatformHandle()?.Handle ?? IntPtr.Zero, () => GameTab.IsChecked == true, TogglePlay, SwitchTab);
+            Closed += (_, _) => shortcut.Dispose();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // No hook: the window's own key handling does what it can.
+        }
+    }
+
+    private void WireKeys()
+    {
+        // Where there is no hook the window sees the keys itself; with one, a key it swallows never gets here.
+        // Tunnelled, so a text box doesn't take Ctrl+Tab first.
+        AddHandler(KeyDownEvent, OnShortcutKeyDown, RoutingStrategies.Tunnel);
+
+        // Tunnelled too: the log's editor marks every typed character as handled, though it is read-only.
+        AddHandler(TextInputEvent, OnTextInput, RoutingStrategies.Tunnel);
+        // A game that showed while the launcher was behind another app didn't get the keyboard then, so it gets it
+        // when the launcher comes back. After the window has restored its own focus, which activation does first.
+        Activated += (_, _) => FocusGameSoon();
+    }
+
+    // The game's own parts of the window, from its launcher.json, and the settings saved for it.
+    private void ShowProfile()
+    {
+        var profile = _paths.Profile;
+        Title = $"{profile.Name} Launcher";
+        TitleText.Text = Title;
+        ToolTip.SetTip(BuildExeButton, $"Publish a self-contained Release build to dist/{profile.Name} and smoke test it.");
+        LaunchForm.Load(profile);
+        LaunchForm.ModeChanged += ShowStartEnabled;
+        LaunchForm.ConfigurationPicked += OnConfigurationPicked;
+        var saved = LaunchSettings.Load(_paths.SettingsFile);
+        ShowSettings(saved);
+        if (profile.Settings is { Tabs.Length: > 0 } settingsProfile)
+        {
+            SettingsTab.IsVisible = true;
+            SettingsView.Load(_paths.Root, settingsProfile, saved.SettingsTab);
+            SettingsView.TabChanged += SaveSettings;
+            SettingsView.Files!.Failed += message => _log.Add(message, LogKind.Warning);
+        }
+
+        if (profile.Recordings is { } recordingsProfile)
+        {
+            RecordingsTab.IsVisible = true;
+            RecordingsView.Load(_paths, recordingsProfile);
+            Closed += (_, _) => RecordingsView.Close();
+        }
+
+        ExclusionFolderList.ItemsSource = DefenderExclusions.Folders(_paths);
+        StartBox.IsVisible = profile.Starts is not null;
+        GameMuteButton.IsVisible = profile.GameSoundToggle && !_background;
+        GameMuteButton.IsChecked = File.Exists(_paths.GameMuteFile);
+        GameRecordButton.IsVisible = RecorderTab.IsVisible = _paths.GameRecordFolder is not null && !_background;
+    }
+
+    private void WireControls()
+    {
+        foreach (var (_, button, _) in Tabs)
+        {
+            button.IsCheckedChanged += OnTabChanged;
+        }
+
+        // A filter is saved when clicked: a launcher that's killed, as a rebuild does, never gets to save on closing.
+        foreach (var filter in new[] { LogPanel.InfoFilter, LogPanel.WarningsFilter, LogPanel.ErrorsFilter })
+        {
+            filter.Click += (_, _) => SaveSettings();
+        }
+
         GamePlayButton.Click += (_, _) => StartPlay();
         GameStopButton.Click += (_, _) => Stop();
         PlayButton.Click += (_, _) => StartPlay();
@@ -192,7 +233,6 @@ public partial class MainWindow : Window
         OpenRecordFolderButton.Click += (_, _) => OpenRecordFolder();
         AddExclusionsButton.Click += (_, _) => ChangeExclusionsAsync(add: true);
         RemoveExclusionsButton.Click += (_, _) => ChangeExclusionsAsync(add: false);
-        // A field is saved as it's left or the rate picked: a launcher that's killed never gets to save on closing.
         foreach (var box in new[] { RecordFolderBox, RecordNameBox })
         {
             box.LostFocus += OnRecorderChanged;
@@ -203,15 +243,8 @@ public partial class MainWindow : Window
         RecordFpsBox.SelectionChanged += OnRecorderChanged;
     }
 
-    private Dictionary<string, Action> TabCommands() => new()
-    {
-        ["tab play"] = () => PlayTab.IsChecked = true,
-        ["tab game"] = () => GameTab.IsChecked = true,
-        ["tab options"] = () => OptionsTab.IsChecked = true,
-        ["tab settings"] = () => SettingsTab.IsChecked = true,
-        ["tab recordings"] = () => RecordingsTab.IsChecked = true,
-        ["tab recorder"] = () => RecorderTab.IsChecked = true,
-    };
+    private Dictionary<string, Action> TabCommands() =>
+        Tabs.ToDictionary(tab => $"tab {tab.Name}", tab => (Action)(() => tab.Button.IsChecked = true));
 
     // A command from another process (see RemoteControl). Play is done when the game's window shows, Build when the
     // build ends, and write gets the lines logged until then.
@@ -265,12 +298,7 @@ public partial class MainWindow : Window
 
     private void OnTabChanged(object? sender, RoutedEventArgs e)
     {
-        // Checked fires while InitializeComponent is still building the window, before the views exist.
-        if (PlayView is null || OptionsView is null || GameView is null || SettingsView is null || RecordingsView is null || RecorderView is null)
-        {
-            return;
-        }
-
+        bool game = GameTab.IsChecked == true;
         bool settings = SettingsTab.IsChecked == true;
         if (settings != SettingsView.IsVisible)
         {
@@ -278,18 +306,16 @@ public partial class MainWindow : Window
         }
 
         // Only IsVisible changes, never the tree: a view that left it would destroy the game's native window.
-        bool game = GameTab.IsChecked == true;
-        PlayView.IsVisible = PlayTab.IsChecked == true;
-        GameView.IsVisible = game;
-        OptionsView.IsVisible = OptionsTab.IsChecked == true;
-        RecorderView.IsVisible = RecorderTab.IsChecked == true;
-        SettingsView.IsVisible = settings;
+        foreach (var (_, button, view) in Tabs)
+        {
+            view.IsVisible = button.IsChecked == true;
+        }
+
         if (settings)
         {
             SettingsView.Shown();
         }
 
-        RecordingsView.IsVisible = RecordingsTab.IsChecked == true;
         if (RecordingsTab.IsChecked == true)
         {
             RecordingsView.Shown();
@@ -299,7 +325,7 @@ public partial class MainWindow : Window
         GameStatusText.IsVisible = game;
         if (game)
         {
-            Dispatcher.UIThread.InvokeAsync(FocusGameIfSelected, DispatcherPriority.Input);
+            FocusGameSoon();
         }
     }
 
@@ -324,17 +350,7 @@ public partial class MainWindow : Window
     }
 
     // Ctrl+Tab goes from the Game tab to Play, and from any other tab to Game.
-    private void SwitchTab()
-    {
-        if (GameTab.IsChecked == true)
-        {
-            PlayTab.IsChecked = true;
-        }
-        else
-        {
-            GameTab.IsChecked = true;
-        }
-    }
+    private void SwitchTab() => (GameTab.IsChecked == true ? PlayTab : GameTab).IsChecked = true;
 
     private void TogglePlay()
     {

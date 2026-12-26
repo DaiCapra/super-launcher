@@ -7,10 +7,12 @@ internal sealed class TempFolder : IDisposable
 
     public string Root { get; } = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 
+    public string PathTo(string relative) => Path.Combine(Root, relative);
+
     // Writes text to a file under the folder, making its folders, and returns its full path.
     public string Write(string relative, string text)
     {
-        string file = Path.Combine(Root, relative);
+        string file = PathTo(relative);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, text);
         return file;

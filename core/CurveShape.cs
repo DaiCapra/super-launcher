@@ -80,10 +80,10 @@ public sealed class CurveShape
     // The curve a JSON value holds, or null when it isn't one.
     public static CurveShape? Parse(JsonNode? node) => node switch
     {
-        JsonValue value when value.TryGetValue(out string? name) => Named(name, false, DefaultSwings, DefaultDecay),
+        JsonValue value when value.AsText() is { } name => Named(name, false, DefaultSwings, DefaultDecay),
         JsonArray keys => FromKeys(keys, ArrayKey),
-        JsonObject curve when Text(curve, "easing") is { } easing => Named(easing,
-            curve["return"] is JsonValue back && back.TryGetValue(out bool on) && on,
+        JsonObject curve when Find(curve, "easing").AsText() is { } easing => Named(easing,
+            curve["return"].IsTrue(),
             Double(curve, "swings") ?? DefaultSwings, Double(curve, "decay") ?? DefaultDecay),
         JsonObject curve when curve["keys"] is JsonArray keys => FromKeys(keys, ObjectKey),
         _ => null,
@@ -168,7 +168,7 @@ public sealed class CurveShape
         }
 
         var tangent = CurveTangentKind.Auto;
-        if (Text(key, "tangent") is { } named && !Enum.TryParse(named, ignoreCase: true, out tangent))
+        if (Find(key, "tangent").AsText() is { } named && !Enum.TryParse(named, ignoreCase: true, out tangent))
         {
             return null;
         }
@@ -178,13 +178,10 @@ public sealed class CurveShape
             : new CurveKeyPoint(time, value, tangent);
     }
 
-    private static string? Text(JsonObject parent, string key) =>
-        Find(parent, key) is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-
     private static double? Double(JsonObject parent, string key) => Double(Find(parent, key));
 
     private static double? Double(JsonNode? node) =>
-        node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue(out double number) ? number : null;
+        node.IsNumber() && node.AsValue().TryGetValue(out double number) ? number : null;
 
     private static JsonNode? Find(JsonObject parent, string key) =>
         parent.FirstOrDefault(property => property.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;

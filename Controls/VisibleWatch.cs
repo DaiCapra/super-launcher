@@ -23,7 +23,7 @@ internal sealed class VisibleWatch
         Watch();
     }
 
-    public bool IsVisible => Compute();
+    public bool IsVisible => TopLevel.GetTopLevel(_visual) is not null && _visual.GetSelfAndVisualAncestors().All(visual => visual.IsVisible);
 
     // The ancestors can change with every attach, so the subscriptions are made again each time.
     private void Watch()
@@ -44,13 +44,11 @@ internal sealed class VisibleWatch
 
     private void Update()
     {
-        bool visible = Compute();
+        bool visible = IsVisible;
         if (visible != _visible)
         {
             _visible = visible;
             _changed(visible);
         }
     }
-
-    private bool Compute() => TopLevel.GetTopLevel(_visual) is not null && _visual.GetSelfAndVisualAncestors().All(visual => visual.IsVisible);
 }

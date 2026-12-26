@@ -2,18 +2,16 @@ namespace Super.Launcher.Tests;
 
 public class RecordingsTests
 {
-    private const string Required = "\"name\": \"Trains\", \"gameProject\": \"src/Trains.Super.csproj\"";
-
     [Fact]
     public void Recordings_Are_Off_Without_The_Entry()
     {
-        Assert.Null(TestGame.Load($"{{ {Required} }}").Recordings);
+        Assert.Null(TestGame.Load("""{ "name": "Trains", "gameProject": "src/Trains.Super.csproj" }""").Recordings);
     }
 
     [Fact]
     public void Recordings_Read_Script_And_Default_Results()
     {
-        var recordings = TestGame.Load($"{{ {Required}, \"recordings\": {{ \"script\": \"tips.ps1\" }} }}").Recordings;
+        var recordings = TestGame.LoadWith(""" "recordings": { "script": "tips.ps1" } """).Recordings;
 
         Assert.NotNull(recordings);
         Assert.Equal("tips.ps1", recordings.Script);
@@ -23,7 +21,7 @@ public class RecordingsTests
     [Fact]
     public void Recordings_Without_A_Script_Are_Refused()
     {
-        Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.Load($"{{ {Required}, \"recordings\": {{ }} }}"));
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => TestGame.LoadWith(""" "recordings": { } """));
     }
 
     [Fact]

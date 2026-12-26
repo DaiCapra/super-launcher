@@ -17,7 +17,8 @@ public sealed class LaunchPlan
     // Super builds every shader for the browser as well where naga is installed. A desktop game never reads those.
     private const string WebShadersProperty = "SuperWebShaders";
 
-    private static readonly string[] FastSwitches = ["--no-restore", "--no-dependencies"];
+    // Keeps MSBuild running between builds, so the next one starts warm.
+    private const string BuildServerVariable = "DOTNET_CLI_USE_MSBUILD_SERVER";
 
     public static LaunchPlan Create(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting = false) =>
         settings.Watches ? ForWatch(settings, paths, state, restarting) : ForRun(settings, paths, state);
@@ -25,24 +26,24 @@ public sealed class LaunchPlan
     private static LaunchPlan ForRun(LaunchSettings settings, RepoPaths paths, LaunchState state)
     {
         string configuration = settings.Configuration;
-        string gameFile = paths.SourcesStampFile("game", configuration);
         Command[] full =
         [
             Dotnet(paths, "Full build", BuildArguments(paths.GameFolder, configuration), writesStamp: true,
-                sourceStamps: FullBuildStamps(state.Sources, gameFile)),
+                sourceStamps: FullBuildStamps(state.Sources, paths.GameStampFile(configuration))),
         ];
 
         var game = new Command(
             "Game",
             paths.GameExe(configuration),
             GameArguments.For(settings, paths.Root, paths.Profile),
-            GameEnvironment(settings, paths, skipCook: false),
-            paths.Root);
+            GameEnvironment(settings, paths),
+            paths.Root,
+            Raised: true);
 
         string? reason = paths.Profile.FastBuild
             ? FullBuildReason(settings.ForceFullBuild, state.SavedBuildStamp, state.Stamp, state.MissingContent)
             : "fast build is off";
-        IReadOnlyList<Command> build = reason is null ? FastBuild(paths, configuration, state.Sources, gameFile) : full;
+        IReadOnlyList<Command> build = reason is null ? FastBuild(paths, configuration, state.Sources) : full;
         return new LaunchPlan
         {
             Summary = $"{configuration}: " + (reason is not null ? $"full build ({reason})" : build.Count == 0 ? "up to date" : "fast build"),
@@ -55,13 +56,15 @@ public sealed class LaunchPlan
     }
 
     // A project whose files are as they were at its last build is left alone. The game's stamp holds the libraries',
-    // so a changed library builds the game too.
-    private static List<Command> FastBuild(RepoPaths paths, string configuration, SourceState? sources, string gameFile)
+    // so a changed library builds the game too. One MSBuild run builds them all in order, each without its references
+    // and on one node: a run for each would start MSBuild again and read again the projects they share.
+    private static List<Command> FastBuild(RepoPaths paths, string configuration, SourceState? sources)
     {
-        var build = new List<Command>();
+        var names = new List<string>();
+        var builds = new List<string>();
+        var stamps = new Dictionary<string, string>();
         string[] projects = paths.Profile.Libraries;
-        string[] folders = paths.LibraryFolders;
-        for (int i = 0; i < projects.Length; i++)
+        foreach (var (i, project) in projects.Index())
         {
             var library = sources?.Libraries[i];
             if (library is { Unchanged: true })
@@ -69,25 +72,66 @@ public sealed class LaunchPlan
                 continue;
             }
 
-            string label = projects.Length == 1 ? "Build library" : $"Build {Path.GetFileNameWithoutExtension(projects[i])}";
-            build.Add(Dotnet(paths, label, BuildArguments(folders[i], configuration, FastSwitches), quiet: true,
-                sourceStamps: library is null ? null : new Dictionary<string, string> { [library.StampFile] = library.Now }));
+            names.Add(projects.Length == 1 ? "library" : Path.GetFileNameWithoutExtension(project));
+            builds.Add(BuildTask(paths.FromRoot(project), null));
+            if (library is not null)
+            {
+                stamps[library.StampFile] = library.Now;
+            }
         }
 
         if (sources is not { GameUnchanged: true })
         {
-            build.Add(Dotnet(paths, "Build game", [.. BuildArguments(paths.GameFolder, configuration, FastSwitches), .. SkipCook(paths)], quiet: true,
-                sourceStamps: sources is null ? null : new Dictionary<string, string> { [gameFile] = sources.Game }));
+            names.Add("game");
+            builds.Add(BuildTask(paths.FromRoot(paths.Profile.GameProject), paths.Profile.SkipCookProperty));
+            if (sources is not null)
+            {
+                stamps[paths.GameStampFile(configuration)] = sources.Game;
+            }
         }
 
-        return build;
+        if (builds.Count == 0)
+        {
+            return [];
+        }
+
+        string file = paths.FastBuildProject(configuration);
+        string text = string.Join("\n", ["<Project>", "  <Target Name=\"Build\">", .. builds, "  </Target>", "</Project>", ""]);
+        string[] arguments =
+        [
+            "msbuild", file, $"-p:Configuration={configuration}", "-p:BuildProjectReferences=false", $"-p:{WebShadersProperty}=false",
+            "-m:1", "-nologo", "-v:q", .. paths.ArtifactsPath is { } artifacts ? [$"-p:ArtifactsPath={artifacts}"] : Array.Empty<string>(),
+        ];
+        return
+        [
+            new Command("Build " + List(names), "dotnet", arguments, BuildEnvironment(), paths.Root, Quiet: true,
+                SourceStamps: sources is null ? null : stamps, Files: new Dictionary<string, string> { [file] = text }),
+        ];
     }
+
+    // The line of a fast build's project that builds one project, with the property that skips its cook, if it has one.
+    private static string BuildTask(string project, string? skipCook)
+    {
+        string properties = skipCook is null ? "" : $" Properties=\"{skipCook}=true\"";
+        return $"    <MSBuild Projects=\"{System.Security.SecurityElement.Escape(project)}\" Targets=\"Build\"{properties} />";
+    }
+
+    // "a", "a and b" or "a, b and c".
+    private static string List(List<string> names) =>
+        names.Count == 1 ? names[0] : $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}";
 
     // dotnet watch builds the whole graph itself, since hot reload needs it. Only restore and the cook are skipped.
     private static LaunchPlan ForWatch(LaunchSettings settings, RepoPaths paths, LaunchState state, bool restarting)
     {
-        var environment = GameEnvironment(settings, paths, skipCook: state.ContentCooked || restarting);
+        var environment = GameEnvironment(settings, paths);
         environment["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1";
+        // dotnet watch builds too, and MSBuild reads environment variables as properties.
+        environment[WebShadersProperty] = "false";
+        if ((state.ContentCooked || restarting) && paths.Profile.SkipCookProperty is { } property)
+        {
+            environment[property] = "true";
+        }
+
         string[] watch =
         [
             "watch", "--project", paths.GameFolder, "--non-interactive", "--no-restore", .. ArtifactsSwitch(paths), "--",
@@ -139,7 +183,7 @@ public sealed class LaunchPlan
         return missingContent is null ? null : $"no cooked content: {missingContent}";
     }
 
-    private static Dictionary<string, string?> GameEnvironment(LaunchSettings settings, RepoPaths paths, bool skipCook)
+    private static Dictionary<string, string?> GameEnvironment(LaunchSettings settings, RepoPaths paths)
     {
         // Tells the game the launcher restarts it on request (see RestartRequest).
         var environment = new Dictionary<string, string?>
@@ -171,18 +215,6 @@ public sealed class LaunchPlan
             environment["CDL_DUMP_SHADERS"] = "on_crash";
         }
 
-        if (settings.Watches)
-        {
-            // dotnet watch builds too, and MSBuild reads environment variables as properties.
-            environment[WebShadersProperty] = "false";
-        }
-
-        if (skipCook && paths.Profile.SkipCookProperty is { } property)
-        {
-            // MSBuild reads environment variables as properties.
-            environment[property] = "true";
-        }
-
         return environment;
     }
 
@@ -211,24 +243,25 @@ public sealed class LaunchPlan
 
     public static SourceState Sources(RepoPaths paths, string configuration)
     {
-        string[] projects = paths.Profile.Libraries;
-        string[] folders = paths.LibraryFolders;
         var libraries = new List<LibrarySource>();
         var earlier = new List<string>();
-        for (int i = 0; i < projects.Length; i++)
+        string[] excluded = paths.SourceExcludes;
+        foreach (var (project, folder) in paths.Profile.Libraries.Zip(paths.LibraryFolders))
         {
             // A library's stamp holds the ones before it, so a changed library also builds the libraries after it.
-            string stampFile = paths.LibraryStampFile(projects[i], configuration);
-            string now = BuildStamp.Sources(paths.Root, [folders[i]], [.. earlier]);
-            libraries.Add(new LibrarySource(folders[i], stampFile, now, BuildStamp.Read(stampFile)));
+            string stampFile = paths.LibraryStampFile(project, configuration);
+            string now = BuildStamp.Sources(paths.Root, [folder], excluded, [.. earlier]);
+            libraries.Add(new LibrarySource(folder, stampFile, now, BuildStamp.Read(stampFile)));
             earlier.Add($"library|{now}");
         }
 
-        string game = BuildStamp.Sources(paths.Root, [paths.GameFolder, .. paths.SourceFolders], [.. earlier]);
-        return new SourceState(libraries, game, BuildStamp.Read(paths.SourcesStampFile("game", configuration)));
+        string game = BuildStamp.Sources(paths.Root, [paths.GameFolder, .. paths.SourceFolders], excluded, [.. earlier]);
+        return new SourceState(libraries, game, BuildStamp.Read(paths.GameStampFile(configuration)));
     }
 
     internal static Command Dotnet(RepoPaths paths, string label, string[] arguments, bool quiet = false, bool writesStamp = false,
         IReadOnlyDictionary<string, string>? sourceStamps = null) =>
-        new(label, "dotnet", [.. arguments, .. ArtifactsSwitch(paths)], new Dictionary<string, string?>(), paths.Root, quiet, writesStamp, sourceStamps);
+        new(label, "dotnet", [.. arguments, .. ArtifactsSwitch(paths)], BuildEnvironment(), paths.Root, quiet, writesStamp, sourceStamps);
+
+    private static Dictionary<string, string?> BuildEnvironment() => new() { [BuildServerVariable] = "1" };
 }

@@ -11,8 +11,7 @@ public sealed class MainWindowTests
     public void OpensForAGameFolder()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         Assert.True(window.IsVisible);
         Assert.Equal("Test Launcher", window.Title);
@@ -51,8 +50,7 @@ public sealed class MainWindowTests
     public void EveryTabShowsItsViewAndHidesTheOthers()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         ShowAllTabs(window);
 
         foreach (var (tab, view) in Tabs(window))
@@ -72,8 +70,7 @@ public sealed class MainWindowTests
     public void TheFooterShowsOnEveryTabButGame()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         window.GameTab.IsChecked = true;
         Assert.False(window.Footer.IsVisible);
@@ -88,8 +85,7 @@ public sealed class MainWindowTests
     public void ViewsStayInTheVisualTreeWhenTabsChange()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         ShowAllTabs(window);
         var parents = Tabs(window).ToDictionary(pair => pair.View, pair => pair.View.GetVisualParent());
 
@@ -112,8 +108,7 @@ public sealed class MainWindowTests
     public void TheMaximizeButtonSwitchesToRestoreWhileMaximized()
     {
         using var game = new TestGameFolder();
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
         var maximize = window.MaximizeButton.Content;
 
         window.WindowState = WindowState.Maximized;
@@ -137,8 +132,7 @@ public sealed class MainWindowTests
               "settings": { "tabs": [ { "name": "Game", "file": "settings.json" } ] }
             }
             """);
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
+        var window = game.OpenWindow();
 
         Assert.True(window.SettingsTab.IsVisible);
         Assert.True(window.RecordingsTab.IsVisible);
@@ -147,7 +141,8 @@ public sealed class MainWindowTests
         window.Close();
     }
 
-    private static void ShowAllTabs(MainWindow window)
+    // Shows the tabs that a minimal launcher.json leaves out.
+    internal static void ShowAllTabs(MainWindow window)
     {
         window.SettingsTab.IsVisible = true;
         window.RecordingsTab.IsVisible = true;

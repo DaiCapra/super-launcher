@@ -3,7 +3,6 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.VisualTree;
 
 namespace Super.Launcher.Tests;
 
@@ -11,36 +10,11 @@ namespace Super.Launcher.Tests;
 // the shortcuts and the Recorder tab.
 public sealed class MainWindowBehaviourTests
 {
-    // A game folder with its own name, so its settings file under the user's profile is its own, removed on Dispose.
-    private sealed class OwnGame : IDisposable
-    {
-        private readonly TestGameFolder _folder;
-
-        public OwnGame(string extra = "")
-        {
-            Name = "LauncherTest" + Guid.NewGuid().ToString("N")[..8];
-            _folder = new TestGameFolder($$"""{ "name": "{{Name}}", "gameProject": "src/Test.csproj"{{extra}} }""", ownSettings: true);
-        }
-
-        public string Name { get; }
-
-        public RepoPaths Paths => _folder.Paths;
-
-        public void Dispose() => _folder.Dispose();
-    }
-
-    private static MainWindow Open(OwnGame game)
-    {
-        var window = new MainWindow(game.Paths);
-        WindowShots.ShowNormal(window);
-        return window;
-    }
-
     [AvaloniaFact]
     public void SettingsGoThroughTheWindowAndBack()
     {
         using var game = new OwnGame(""", "gameRecordFolder": "recordings", "starts": { "quickStart": ["--quick"], "quickload": ["--load"] }""");
-        var window = Open(game);
+        var window = game.OpenWindow();
         var settings = new LaunchSettings
         {
             Mode = LaunchMode.HotReload,
@@ -76,7 +50,7 @@ public sealed class MainWindowBehaviourTests
     public void SavedSettingsComeBackWhenTheWindowOpensAgain()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         window.CoverTaskbar = true;
         window.LogPanel.ShowInfo = false;
         window.RecordNameBox.Text = "saved-name";
@@ -88,7 +62,7 @@ public sealed class MainWindowBehaviourTests
         Assert.False(saved.ShowLogInfo);
         Assert.Equal("saved-name", saved.RecordFileName);
 
-        var again = Open(game);
+        var again = game.OpenWindow();
         Assert.True(again.CoverTaskbar);
         Assert.False(again.LogPanel.ShowInfo);
         again.Close();
@@ -111,7 +85,7 @@ public sealed class MainWindowBehaviourTests
     public void TheCoverTaskbarBoxIsSavedWhenClicked()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         window.CoverTaskbarBox.IsChecked = true;
 
@@ -123,7 +97,7 @@ public sealed class MainWindowBehaviourTests
     public void BusyDisablesPlayAndBuildExeAndTurnsBuildIntoStop()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         Assert.True(window.PlayButton.IsEnabled);
         Assert.Equal("Build", window.BuildButton.Content);
         Assert.False(window.GameStopButton.IsEnabled);
@@ -159,7 +133,7 @@ public sealed class MainWindowBehaviourTests
     public void TheWindowInEachStateDrawsToAPicture()
     {
         using var game = new OwnGame(""", "gameRecordFolder": "recordings", "gameSoundToggle": true """);
-        var window = Open(game);
+        var window = game.OpenWindow();
         foreach (var (name, busy, status) in new[] { ("idle", false, "Ready"), ("busy", true, "Building") })
         {
             window.SetBusy(busy, status);
@@ -175,7 +149,7 @@ public sealed class MainWindowBehaviourTests
     public void TheTaskbarIconChangesWhileBusyAndComesBack()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         var original = window.Icon;
 
         window.SetBusy(true, "Building");
@@ -193,7 +167,7 @@ public sealed class MainWindowBehaviourTests
     public async Task StatusAndTabCommandsAnswer()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         var lines = new List<string>();
 
         int code = await window.RunCommandAsync("status", lines.Add);
@@ -216,7 +190,7 @@ public sealed class MainWindowBehaviourTests
     public async Task StopWithNothingRunningSaysSo()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         var lines = new List<string>();
 
         Assert.Equal(RemoteControl.Worked, await window.RunCommandAsync("stop", lines.Add));
@@ -229,7 +203,7 @@ public sealed class MainWindowBehaviourTests
     public async Task PlayAndBuildAnswerBusyWhileBusy()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         window.SetBusy(true, "Building");
         var lines = new List<string>();
 
@@ -245,7 +219,7 @@ public sealed class MainWindowBehaviourTests
     public void CtrlTabSwitchesBetweenTheGameTabAndOthers()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         PressCtrlTab(window);
         Assert.True(window.GameTab.IsChecked);
@@ -261,7 +235,7 @@ public sealed class MainWindowBehaviourTests
     public void TabAloneDoesNotSwitchTabs()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
 
@@ -273,7 +247,7 @@ public sealed class MainWindowBehaviourTests
     public void TheSectionSignStopsABuildAndIsHandled()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         window.SetBusy(true, "Building");
 
         // While a build runs, § means Stop, which marks the run as stopped.
@@ -289,19 +263,19 @@ public sealed class MainWindowBehaviourTests
     public void TheSectionSignPlaysWithTheLogFocusedButTypesInATextBox()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
         window.SetBusy(true, "Building");
         int seen = 0;
         // Inside the window, so it runs after the window's own handler and before the focused control.
         ((Control)window.Content!).AddHandler(InputElement.TextInputEvent, (_, e) => seen += e.Handled ? 1 : 0, RoutingStrategies.Tunnel, handledEventsToo: true);
 
-        var log = window.GetVisualDescendants().OfType<AvaloniaEdit.Editing.TextArea>().First();
+        var log = window.Descendants<AvaloniaEdit.Editing.TextArea>().First();
         log.Focus();
         Assert.True(log.IsFocused);
         window.KeyTextInput("§");
         Assert.Equal(1, seen);
 
-        var box = window.GetVisualDescendants().OfType<TextBox>().First(box => box is { IsReadOnly: false, IsEffectivelyVisible: true, IsEffectivelyEnabled: true });
+        var box = window.Descendants<TextBox>().First(box => box is { IsReadOnly: false, IsEffectivelyVisible: true, IsEffectivelyEnabled: true });
         box.Focus();
         Assert.True(box.IsFocused);
         window.KeyTextInput("§");
@@ -315,7 +289,7 @@ public sealed class MainWindowBehaviourTests
     public void PlayIsTheDefaultButton()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         Assert.True(window.PlayButton.IsDefault);
         window.Close();
@@ -325,7 +299,7 @@ public sealed class MainWindowBehaviourTests
     public void TheRecorderPreviewFollowsTheFields()
     {
         using var game = new OwnGame(""", "gameRecordFolder": "recordings" """);
-        var window = Open(game);
+        var window = game.OpenWindow();
         window.RecorderTab.IsChecked = true;
 
         window.RecordNameBox.Text = "clip-{game}";
@@ -349,7 +323,7 @@ public sealed class MainWindowBehaviourTests
     public void TheRecorderListsHeightsAndRates()
     {
         using var game = new OwnGame(""", "gameRecordFolder": "recordings" """);
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         Assert.Equal(RecorderOutput.Heights.Length, window.RecordHeightBox.ItemCount);
         Assert.Equal(RecorderOutput.FrameRates.Length, window.RecordFpsBox.ItemCount);
@@ -363,11 +337,10 @@ public sealed class MainWindowBehaviourTests
     public void RecordingStartsOnlyWithAGameRunning()
     {
         using var game = new OwnGame(""", "gameRecordFolder": "recordings" """);
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         Assert.False(window.GameRecordButton.IsEnabled);
-        window.GameRecordButton.IsChecked = true;
-        window.GameRecordButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.GameRecordButton.Press(true);
 
         Assert.False(window.GameRecordButton.IsChecked);
         Assert.False(File.Exists(game.Paths.GameRecordFile));
@@ -378,15 +351,13 @@ public sealed class MainWindowBehaviourTests
     public void MuteWritesAndRemovesItsMarkerFile()
     {
         using var game = new OwnGame(""", "gameSoundToggle": true """);
-        var window = Open(game);
+        var window = game.OpenWindow();
         Assert.True(window.GameMuteButton.IsVisible);
 
-        window.GameMuteButton.IsChecked = true;
-        window.GameMuteButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.GameMuteButton.Press(true);
         Assert.True(File.Exists(game.Paths.GameMuteFile));
 
-        window.GameMuteButton.IsChecked = false;
-        window.GameMuteButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.GameMuteButton.Press(false);
         Assert.False(File.Exists(game.Paths.GameMuteFile));
         window.Close();
     }
@@ -395,7 +366,7 @@ public sealed class MainWindowBehaviourTests
     public void TheGameHostHasNoWindowUntilItIsOnScreen()
     {
         using var game = new OwnGame();
-        var window = Open(game);
+        var window = game.OpenWindow();
 
         // Headless has no native windows to put the host in, and nothing is running either.
         Assert.False(window.GameHost.HasGame);

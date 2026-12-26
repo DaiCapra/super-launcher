@@ -15,6 +15,15 @@ internal static class Native
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpAsyncWindowPos = 0x4000;
     public const uint WmSize = 0x0005;
+    public const uint WmGetMinMaxInfo = 0x0024;
+    public const uint WmWindowPosChanging = 0x0046;
+    public const uint WmKeyDown = 0x0100;
+    public const uint WmKeyUp = 0x0101;
+    public const uint WmSysKeyDown = 0x0104;
+    public const uint WmSysKeyUp = 0x0105;
+    public const uint WmSysCommand = 0x0112;
+    public const int ScKeyMenu = 0xF100;
+    public const int WhKeyboardLl = 13;
     public const int StdInputHandle = -10;
     public const uint HandleFlagInherit = 1;
     public const uint MonitorDefaultToNearest = 2;
@@ -51,6 +60,37 @@ internal static class Native
         public uint Flags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ScreenPoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    // What WM_GETMINMAXINFO points to.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MinMaxInfo
+    {
+        public ScreenPoint Reserved;
+        public ScreenPoint MaxSize;
+        public ScreenPoint MaxPosition;
+        public ScreenPoint MinTrackSize;
+        public ScreenPoint MaxTrackSize;
+    }
+
+    // What WM_WINDOWPOSCHANGING points to.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowPos
+    {
+        public IntPtr Window;
+        public IntPtr InsertAfter;
+        public int X;
+        public int Y;
+        public int Width;
+        public int Height;
+        public uint Flags;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct WindowClass
     {
@@ -67,6 +107,9 @@ internal static class Native
         public string ClassName;
         public IntPtr SmallIcon;
     }
+
+    // Whether the window has a style bit, such as WsVisible.
+    public static bool HasStyle(IntPtr window, long style) => (GetWindowLongPtr(window, GwlStyle).ToInt64() & style) != 0;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern ushort RegisterClassEx(ref WindowClass info);
