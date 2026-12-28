@@ -218,9 +218,9 @@ public partial class MainWindow : Window
             filter.Click += (_, _) => SaveSettings();
         }
 
-        GamePlayButton.Click += (_, _) => StartPlay();
+        GamePlayButton.Click += (_, _) => TogglePlay();
         GameStopButton.Click += (_, _) => Stop();
-        PlayButton.Click += (_, _) => StartPlay();
+        PlayButton.Click += (_, _) => TogglePlay();
         BuildButton.Click += (_, _) => BuildOrStop();
         BuildExeButton.Click += (_, _) => BuildExe();
         RunExeButton.Click += (_, _) => RunExe();
@@ -352,6 +352,7 @@ public partial class MainWindow : Window
     // Ctrl+Tab goes from the Game tab to Play, and from any other tab to Game.
     private void SwitchTab() => (GameTab.IsChecked == true ? PlayTab : GameTab).IsChecked = true;
 
+    // What § and the Play buttons do: stop the game or its build, or play when there is none.
     private void TogglePlay()
     {
         if (_canStop)

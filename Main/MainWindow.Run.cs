@@ -91,7 +91,7 @@ public partial class MainWindow
         }
         finally
         {
-            string status = built ? _game is null ? "Built" : "Built. Play again to run it" : "Build failed";
+            string status = built ? _game is null ? "Built" : "Built. Stop and play to run it" : "Build failed";
             SetBusy(false, _builder.StatusUnlessStopped(status), failed: !built && !_builder.StopRequested);
         }
 
@@ -227,9 +227,7 @@ public partial class MainWindow
         SetBusy(true, plan.Build.Count == 0 && !buildOnly ? "Starting" : "Building");
 
         var buildTime = Stopwatch.StartNew();
-        // A restart shows each step in the game.
-        Action<string>? showStep = current is null ? null : label => SetRestartStatus(current, $"{label}…");
-        if (!await _builder.BuildAsync(plan, showStep))
+        if (!await _builder.BuildAsync(plan, step => ShowBuildStep(step, current)))
         {
             return null;
         }
@@ -247,6 +245,24 @@ public partial class MainWindow
         }
 
         return new PreparedGame(buildSeconds, planPaths, plan.Game);
+    }
+
+    // Shows what is building in the footer, and with a restart, in the game too. Called on any thread.
+    private void ShowBuildStep(string step, RunningGame? current)
+    {
+        if (current is not null)
+        {
+            SetRestartStatus(current, $"{step}…");
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            // The build may have ended or been stopped since.
+            if (_busy && !_builder.StopRequested)
+            {
+                SetBusy(true, step);
+            }
+        });
     }
 
     private async Task<bool> SaveForRestartAsync(RunningGame current)
@@ -425,10 +441,10 @@ public partial class MainWindow
 
     private async void Stop() => await StopAsync();
 
-    // The footer's one button: Build while nothing runs, Stop while a build, start or game does.
+    // The footer's Build button: Stop while a build or start is under way.
     private void BuildOrStop()
     {
-        if (Playing)
+        if (_busy)
         {
             Stop();
         }

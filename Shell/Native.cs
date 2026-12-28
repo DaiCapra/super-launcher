@@ -17,12 +17,14 @@ internal static class Native
     public const uint WmSize = 0x0005;
     public const uint WmGetMinMaxInfo = 0x0024;
     public const uint WmWindowPosChanging = 0x0046;
+    public const uint WmNcHitTest = 0x0084;
     public const uint WmKeyDown = 0x0100;
     public const uint WmKeyUp = 0x0101;
     public const uint WmSysKeyDown = 0x0104;
     public const uint WmSysKeyUp = 0x0105;
     public const uint WmSysCommand = 0x0112;
     public const int ScKeyMenu = 0xF100;
+    public const int HtTransparent = -1;
     public const int WhKeyboardLl = 13;
     public const int StdInputHandle = -10;
     public const uint HandleFlagInherit = 1;

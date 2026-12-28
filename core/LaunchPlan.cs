@@ -61,7 +61,7 @@ public sealed class LaunchPlan
     private static List<Command> FastBuild(RepoPaths paths, string configuration, SourceState? sources)
     {
         var names = new List<string>();
-        var builds = new List<string>();
+        var builds = new List<(string Project, string Task)>();
         var stamps = new Dictionary<string, string>();
         string[] projects = paths.Profile.Libraries;
         foreach (var (i, project) in projects.Index())
@@ -73,7 +73,7 @@ public sealed class LaunchPlan
             }
 
             names.Add(projects.Length == 1 ? "library" : Path.GetFileNameWithoutExtension(project));
-            builds.Add(BuildTask(paths.FromRoot(project), null));
+            builds.Add((project, BuildTask(paths.FromRoot(project), null)));
             if (library is not null)
             {
                 stamps[library.StampFile] = library.Now;
@@ -83,7 +83,7 @@ public sealed class LaunchPlan
         if (sources is not { GameUnchanged: true })
         {
             names.Add("game");
-            builds.Add(BuildTask(paths.FromRoot(paths.Profile.GameProject), paths.Profile.SkipCookProperty));
+            builds.Add((paths.Profile.GameProject, BuildTask(paths.FromRoot(paths.Profile.GameProject), paths.Profile.SkipCookProperty)));
             if (sources is not null)
             {
                 stamps[paths.GameStampFile(configuration)] = sources.Game;
@@ -96,11 +96,16 @@ public sealed class LaunchPlan
         }
 
         string file = paths.FastBuildProject(configuration);
-        string text = string.Join("\n", ["<Project>", "  <Target Name=\"Build\">", .. builds, "  </Target>", "</Project>", ""]);
+        var tasks = builds.Index().SelectMany(build => new[]
+        {
+            BuildProgress.Task(build.Index + 1, builds.Count, Path.GetFileNameWithoutExtension(build.Item.Project)),
+            build.Item.Task,
+        });
+        string text = string.Join("\n", ["<Project>", "  <Target Name=\"Build\">", .. tasks, "  </Target>", "</Project>", ""]);
         string[] arguments =
         [
             "msbuild", file, $"-p:Configuration={configuration}", "-p:BuildProjectReferences=false", $"-p:{WebShadersProperty}=false",
-            "-m:1", "-nologo", "-v:q", .. paths.ArtifactsPath is { } artifacts ? [$"-p:ArtifactsPath={artifacts}"] : Array.Empty<string>(),
+            "-m:1", "-nologo", "-v:m", .. paths.ArtifactsPath is { } artifacts ? [$"-p:ArtifactsPath={artifacts}"] : Array.Empty<string>(),
         ];
         return
         [
@@ -218,8 +223,9 @@ public sealed class LaunchPlan
         return environment;
     }
 
+    // Minimal verbosity, not quiet: it names each project as it is built (see BuildProgress).
     private static string[] BuildArguments(string folder, string configuration, params string[] switches) =>
-        ["build", folder, "-c", configuration, .. switches, $"-p:{WebShadersProperty}=false", "-nologo", "-v:q"];
+        ["build", folder, "-c", configuration, .. switches, $"-p:{WebShadersProperty}=false", "-nologo", "-v:m"];
 
     // The MSBuild switch for a fast build, if the game has a cook step to skip.
     private static string[] SkipCook(RepoPaths paths) =>

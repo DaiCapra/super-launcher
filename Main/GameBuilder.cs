@@ -76,7 +76,7 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
         });
     }
 
-    // Runs the plan's build, then its full build if the fast one failed. A restart shows each step in the game.
+    // Runs the plan's build, then its full build if the fast one failed. showStep gets each step and project, on any thread.
     public async Task<bool> BuildAsync(LaunchPlan plan, Action<string>? showStep)
     {
         bool built = await RunStepsAsync(plan.Build, plan, showStep);
@@ -99,7 +99,7 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
             }
 
             showStep?.Invoke(step.Label);
-            if (!await RunStepAsync(step, plan))
+            if (!await RunStepAsync(step, plan, showStep))
             {
                 return false;
             }
@@ -129,9 +129,10 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
         }
     }
 
-    private async Task<bool> RunStepAsync(Command step, LaunchPlan? plan)
+    private async Task<bool> RunStepAsync(Command step, LaunchPlan? plan, Action<string>? showStep)
     {
         var time = Stopwatch.StartNew();
+        Stopwatch? projectTime = null;
         int? code;
         try
         {
@@ -143,6 +144,22 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
             // A quiet step still shows warnings, such as MSBuild retrying a copy onto a locked DLL.
             code = await RunAsync(step, line =>
             {
+                if (BuildProgress.Started(line) is { } started)
+                {
+                    LogProjectTime();
+                    projectTime = Stopwatch.StartNew();
+                    log.Add($"  [{started.Number}/{started.Count}] {started.Name}", LogKind.Step);
+                    showStep?.Invoke($"Building {started.Name} ({started.Number} of {started.Count})");
+                    return;
+                }
+
+                if (!step.Quiet && BuildProgress.Finished(line) is { } finished)
+                {
+                    log.Add($"  Built {finished}", LogKind.Step);
+                    showStep?.Invoke($"{step.Label}: built {finished}");
+                    return;
+                }
+
                 if (!step.Quiet || LogLine.Classify(line) == LogKind.Warning)
                 {
                     log.AddOutput(line);
@@ -161,7 +178,14 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
             return false;
         }
 
-        log.Add($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
+        if (projectTime is not null)
+        {
+            LogProjectTime();
+        }
+        else
+        {
+            log.Add($"  {time.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
+        }
 
         if (code != 0)
         {
@@ -180,6 +204,14 @@ internal sealed class GameBuilder(RepoPaths paths, LauncherLog log)
         }
 
         return true;
+
+        void LogProjectTime()
+        {
+            if (projectTime is not null)
+            {
+                log.Add($"        {projectTime.Elapsed.TotalSeconds:0.0} s", LogKind.Step);
+            }
+        }
     }
 
     // Copies the build in slot to a run folder no game is using. Returns the command that starts the game there.

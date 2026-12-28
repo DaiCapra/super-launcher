@@ -79,6 +79,9 @@ public class LaunchPlanTests
         Assert.All(plan.Build, step => Assert.False(step.Raised));
     }
 
+    // What MSBuild prints for a Message task.
+    private static string MessageText(string task) => "  " + System.Xml.Linq.XElement.Parse(task).Attribute("Text")!.Value;
+
     // The text of the project a fast build step runs, which the step writes before it starts.
     private static string FastBuildProject(Command step, RepoPaths paths)
     {
@@ -178,11 +181,13 @@ public class LaunchPlanTests
         var step = Assert.Single(plan.Build);
         Assert.Equal("Build library and game", step.Label);
         Assert.Equal(
-            ["msbuild", Paths.FastBuildProject("Debug"), "-p:Configuration=Debug", "-p:BuildProjectReferences=false", "-p:SuperWebShaders=false", "-m:1", "-nologo", "-v:q"],
+            ["msbuild", Paths.FastBuildProject("Debug"), "-p:Configuration=Debug", "-p:BuildProjectReferences=false", "-p:SuperWebShaders=false", "-m:1", "-nologo", "-v:m"],
             step.Arguments);
         string[] lines = FastBuildProject(step, Paths).Split('\n');
-        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("engine/Trains.Engine.csproj")}\" Targets=\"Build\" />", lines[2]);
-        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("src/Trains.Super.csproj")}\" Targets=\"Build\" Properties=\"TrainsSkipCook=true\" />", lines[3]);
+        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("engine/Trains.Engine.csproj")}\" Targets=\"Build\" />", lines[3]);
+        Assert.Equal(new BuildProgress.Project(1, 2, "Trains.Engine"), BuildProgress.Started(MessageText(lines[2])));
+        Assert.Equal($"    <MSBuild Projects=\"{Paths.FromRoot("src/Trains.Super.csproj")}\" Targets=\"Build\" Properties=\"TrainsSkipCook=true\" />", lines[5]);
+        Assert.Equal(new BuildProgress.Project(2, 2, "Trains.Super"), BuildProgress.Started(MessageText(lines[4])));
         Assert.Single(plan.Fallback);
         Assert.True(plan.Fallback[0].WritesStamp);
     }
@@ -269,7 +274,7 @@ public class LaunchPlanTests
         var plan = Plan(state: State(saved: "old"));
 
         var step = Assert.Single(plan.Build);
-        Assert.Equal(["build", Paths.GameFolder, "-c", "Debug", "-p:SuperWebShaders=false", "-nologo", "-v:q"], step.Arguments);
+        Assert.Equal(["build", Paths.GameFolder, "-c", "Debug", "-p:SuperWebShaders=false", "-nologo", "-v:m"], step.Arguments);
         Assert.True(step.WritesStamp);
         Assert.Empty(plan.Fallback);
         Assert.Contains("changed", plan.Summary);

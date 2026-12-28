@@ -158,7 +158,7 @@
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="GamePlayButton" Classes="PlaySegment"
                                 Content="{StaticResource PlayIcon}"
-                                ToolTip.Tip="Play (§). A running game is stopped first." AutomationProperties.Name="Play"
+                                AutomationProperties.Name="Play"
                                 IsEnabled="{Binding #PlayButton.IsEnabled}" />
                         <Button x:Name="GameStopButton" Classes="StopSegment"
                                 Content="{StaticResource StopIcon}"
@@ -323,8 +323,7 @@
                     <Button x:Name="RunExeButton" Content="Run exe" Margin="0,0,8,0" MinWidth="80"
                             ToolTip.Tip="Start the exe Build exe published, on its own as a player would." />
                     <Button x:Name="BuildButton" Content="Build" Margin="0,0,8,0" MinWidth="80" />
-                    <Button x:Name="PlayButton" Content="Play" Classes="AccentButton" MinWidth="110" IsDefault="True"
-                            ToolTip.Tip="Play (§). A running game is stopped first." />
+                    <Button x:Name="PlayButton" Content="Play" Classes="AccentButton" MinWidth="110" IsDefault="True" />
                 </StackPanel>
             </Grid>
         </Border>

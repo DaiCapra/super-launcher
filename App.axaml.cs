@@ -13,7 +13,11 @@ public partial class App : Application
     // What Program read from the command line. Tests that make their own windows leave it empty.
     public static LaunchOptions? Options { get; set; }
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        ClickThroughTips.Install();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

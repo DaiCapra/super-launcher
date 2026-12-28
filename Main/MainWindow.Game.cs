@@ -127,16 +127,21 @@ public partial class MainWindow
         _spinner.Show(Embeds && (_busy || starting) && !GameHost.HasGame);
     }
 
-    // The title bar's Play/Stop switch fills Play while a game builds, starts or runs, and Stop while none does. The
-    // footer's Build button turns into Stop then.
+    // The title bar's Play/Stop switch fills Play while a game builds, starts or runs, and Stop while none does. A
+    // running game turns the footer's Play button into Stop, and a build its Build button.
     private void ShowGamePlaying()
     {
         bool playing = Playing;
         GamePlayButton.Tag = playing;
         GameStopButton.Tag = !playing;
-        BuildButton.Content = playing ? "Stop" : "Build";
-        ToolTip.SetTip(BuildButton, playing ? "Stop the build or the game (§)" : BuildToolTip);
-        BuildButton.IsEnabled = playing ? _canStop : true;
+        bool running = _game is not null && !_busy;
+        string playTip = running ? "Stop the game (§)" : "Play (§)";
+        PlayButton.Content = running ? "Stop" : "Play";
+        ToolTip.SetTip(PlayButton, playTip);
+        ToolTip.SetTip(GamePlayButton, playTip);
+        BuildButton.Content = _busy ? "Stop" : "Build";
+        ToolTip.SetTip(BuildButton, _busy ? "Stop the build or the start (§)" : BuildToolTip);
+        BuildButton.IsEnabled = !_busy || _canStop;
         // A game that ends finishes its video by itself.
         GameRecordButton.IsEnabled = _game is not null;
         if (_game is null && _recording.Video is not null)
