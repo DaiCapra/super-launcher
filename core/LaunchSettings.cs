@@ -24,6 +24,9 @@ public sealed class LaunchSettings
     public StartKind Start { get; set; } = StartKind.QuickStart;
     public bool Release { get; set; }
     public bool ForceFullBuild { get; set; }
+
+    // Build exe and Run exe use the game compiled by Native AOT (GameProfile.NativePublishScript).
+    public bool NativeExe { get; set; }
     public string Seed { get; set; } = "";
     public string Graphics { get; set; } = "";
     public string DebugChannels { get; set; } = "";

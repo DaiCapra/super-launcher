@@ -269,5 +269,5 @@ public sealed class LaunchPlan
         IReadOnlyDictionary<string, string>? sourceStamps = null) =>
         new(label, "dotnet", [.. arguments, .. ArtifactsSwitch(paths)], BuildEnvironment(), paths.Root, quiet, writesStamp, sourceStamps);
 
-    private static Dictionary<string, string?> BuildEnvironment() => new() { [BuildServerVariable] = "1" };
+    internal static Dictionary<string, string?> BuildEnvironment() => new() { [BuildServerVariable] = "1" };
 }

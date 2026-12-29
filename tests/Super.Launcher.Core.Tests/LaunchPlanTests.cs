@@ -445,4 +445,23 @@ public class LaunchPlanTests
         Assert.Contains("--screenshot", plan.SmokeTest.Arguments);
         Assert.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), plan.SmokeTest.Arguments[^1]);
     }
+
+    [Fact]
+    public void Native_Publish_Runs_The_Games_Script_Into_Its_Own_Folder()
+    {
+        var paths = Paths with { Profile = new GameProfile { Name = "Reef", GameProject = "src/Reef.csproj", NativePublishScript = "scripts/native.ps1" } };
+        var plan = PublishPlan.Create(paths, native: true);
+
+        string folder = Path.Combine(paths.Dist, "Reef-native");
+        Assert.Equal("pwsh", plan.Publish.FileName);
+        Assert.Equal(["-NoProfile", "-File", paths.FromRoot("scripts/native.ps1"), "-Output", folder], plan.Publish.Arguments);
+        Assert.Equal(folder, plan.Folder);
+        Assert.Equal(Path.Combine(folder, paths.ExeFile), plan.SmokeTest.FileName);
+    }
+
+    [Fact]
+    public void Native_Publish_Without_A_Script_Is_The_Usual_One()
+    {
+        Assert.Equal(PublishPlan.Create(Paths).Publish.Arguments, PublishPlan.Create(Paths, native: true).Publish.Arguments);
+    }
 }

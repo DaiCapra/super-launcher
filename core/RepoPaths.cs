@@ -16,6 +16,10 @@ public sealed record RepoPaths(string Root, GameProfile Profile, bool RestartSlo
     // the runtime published for, would fail it.
     public string PublishArtifacts => Path.Combine(Root, "bin", "publish");
     public string PublishedExe => Path.Combine(PublishFolder, ExeFile);
+
+    // The native build has a folder of its own, so the two can be compared.
+    public string NativePublishFolder => PublishFolder + "-native";
+    public string NativePublishedExe => Path.Combine(NativePublishFolder, ExeFile);
     public string SettingsFile => Path.Combine(SettingsFolder, "settings.json");
     public string GameMuteFile => Path.Combine(SettingsFolder, "game-muted");
 

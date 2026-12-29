@@ -89,6 +89,10 @@ public sealed class GameProfile
     // The game's arguments for the smoke test of the published exe. {dist} is the dist folder, {temp} the system's temp folder.
     public string[] SmokeArguments { get; set; } = ["--seed", "1", "--size", "640x360", "--screenshot", "{temp}/super-launcher-smoke.png"];
 
+    // A PowerShell script, relative to the repo root, that publishes the game compiled by Native AOT for Build exe's
+    // "Native exe" option. Run as `pwsh <script> -Output <folder>`. Null hides the option.
+    public string? NativePublishScript { get; set; }
+
     // Every library csproj in build order: LibraryProject first, then LibraryProjects.
     [JsonIgnore]
     public string[] Libraries => [.. LibraryProjects.Prepend(LibraryProject).OfType<string>().Distinct()];

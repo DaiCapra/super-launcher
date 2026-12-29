@@ -80,6 +80,39 @@ public sealed class BuildExeTests
         running.WaitForExit(5000);
     }
 
+    [AvaloniaFact]
+    public async Task NativeExeBuildsWithTheGamesScriptInItsOwnFolder()
+    {
+        using var game = new BuildableGame("LauncherBn",
+            """, "smokeArguments": ["--smoke"], "nativePublishScript": "native.ps1" """, Program);
+        // Stands in for a native compile: a plain publish into the folder it's given.
+        TextFile.Write(Path.Combine(game.Root, "native.ps1"),
+            $"param([string]$Output)\ndotnet publish \"$PSScriptRoot/src/{game.Name}.csproj\" -o $Output -v q\nexit $LASTEXITCODE\n");
+        var window = game.OpenWindow();
+        Assert.True(window.LaunchForm.NativeExeBox.IsVisible);
+        window.LaunchForm.NativeExeBox.IsChecked = true;
+
+        window.BuildExeButton.Press();
+        await Wait.ForAsync(() => window.StatusText.Text == "Exe built", 90000, "Exe built");
+
+        Assert.True(File.Exists(game.Paths.NativePublishedExe));
+        Assert.False(File.Exists(game.Paths.PublishedExe));
+        Assert.True(window.LaunchForm.Read().NativeExe);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AGameWithoutANativeScriptHasNoNativeExe()
+    {
+        using var game = PublishGame();
+        var window = game.OpenWindow();
+        window.LaunchForm.NativeExeBox.IsChecked = true;
+
+        Assert.False(window.LaunchForm.NativeExeBox.IsVisible);
+        Assert.False(window.LaunchForm.NativeExe);
+        window.Close();
+    }
+
     // The log fills on a timer, a moment after the status changes.
     private static Task LogShowsAsync(MainWindow window, string text) =>
         Wait.ForAsync(() => window.LogPanel.Box.Text.Contains(text), 5000, $"\"{text}\" in the log");

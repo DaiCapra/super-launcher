@@ -4,24 +4,24 @@ using System.IO;
 namespace Super.Launcher;
 
 // Build exe: publishes the game and smoke tests it. The steps run through builder, so Stop ends them too.
-internal sealed class ExeBuilder(RepoPaths paths, LauncherLog log, GameBuilder builder)
+internal sealed class ExeBuilder(RepoPaths paths, LauncherLog log, GameBuilder builder, bool native)
 {
     public const string Built = "Exe built";
 
     // Returns the status to end on. showStatus gets each part's own as it starts.
     public async Task<string> BuildAsync(Action<string> showStatus)
     {
-        var plan = PublishPlan.Create(paths);
+        var plan = PublishPlan.Create(paths, native);
         try
         {
-            if (Directory.Exists(paths.PublishFolder))
+            if (Directory.Exists(plan.Folder))
             {
-                Directory.Delete(paths.PublishFolder, recursive: true);
+                Directory.Delete(plan.Folder, recursive: true);
             }
         }
         catch (Exception exception) when (Failure.IsFile(exception))
         {
-            log.Add($"Couldn't clear {paths.PublishFolder}. Is the published game running? {exception.Message}", LogKind.Error);
+            log.Add($"Couldn't clear {plan.Folder}. Is the published game running? {exception.Message}", LogKind.Error);
             return "Build exe failed";
         }
 
@@ -39,7 +39,7 @@ internal sealed class ExeBuilder(RepoPaths paths, LauncherLog log, GameBuilder b
             return builder.StatusUnlessStopped("Smoke test failed");
         }
 
-        log.Add($"Built {paths.PublishFolder} in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
+        log.Add($"Built {plan.Folder} in {time.Elapsed.TotalSeconds:0.0} s", LogKind.Success);
         return Built;
     }
 

@@ -46,6 +46,9 @@ public partial class LaunchForm : UserControl
     // never embeds, and its setting is kept as it was saved.
     public bool EmbedsGame => _embedSupported && EmbedBox.IsChecked == true;
 
+    // Whether Build exe and Run exe use the native build. Never for a game that has none.
+    public bool NativeExe => NativeExeBox.IsVisible && NativeExeBox.IsChecked == true;
+
     // Whether "Play in launcher" is offered. Windows only; settable so a test can try the other systems.
     internal bool EmbedSupported
     {
@@ -63,6 +66,7 @@ public partial class LaunchForm : UserControl
     public void Load(GameProfile profile)
     {
         _profile = profile;
+        NativeExeBox.IsVisible = profile.NativePublishScript is not null;
         _graphics.Load(profile.GraphicsProfiles);
         _renderer.Load(profile.Renderers.Select(renderer => renderer.Name));
         RendererLabel.IsVisible = RendererBox.IsVisible = profile.Renderers.Length > 0;
@@ -89,6 +93,7 @@ public partial class LaunchForm : UserControl
         ReleaseBox.IsChecked = settings.Release;
         ForceFullBox.IsChecked = settings.ForceFullBuild;
         TieredJitBox.IsChecked = settings.TieredJit;
+        NativeExeBox.IsChecked = settings.NativeExe;
         GpuCrashDumpsBox.IsChecked = settings.GpuCrashDumps;
         EmbedBox.IsChecked = settings.EmbedGame;
         _embedSetting = settings.EmbedGame;
@@ -112,6 +117,7 @@ public partial class LaunchForm : UserControl
         Release = ReleaseBox.IsChecked == true,
         ForceFullBuild = ForceFullBox.IsChecked == true,
         TieredJit = TieredJitBox.IsChecked == true,
+        NativeExe = NativeExeBox.IsChecked == true,
         GpuCrashDumps = GpuCrashDumpsBox.IsChecked == true,
         EmbedGame = _embedSupported ? EmbedBox.IsChecked == true : _embedSetting,
         Seed = SeedBox.Text ?? "",

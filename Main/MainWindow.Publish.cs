@@ -21,7 +21,7 @@ public partial class MainWindow
         string status;
         try
         {
-            status = await new ExeBuilder(_paths, _log, _builder).BuildAsync(part => SetBusy(true, part));
+            status = await new ExeBuilder(_paths, _log, _builder, LaunchForm.NativeExe).BuildAsync(part => SetBusy(true, part));
         }
         catch (Exception exception) when (Failure.IsRun(exception))
         {
@@ -35,7 +35,7 @@ public partial class MainWindow
     // The published exe, started on its own: it outlives the launcher and its output isn't logged, as for a player.
     private void RunExe()
     {
-        string exe = _paths.PublishedExe;
+        string exe = LaunchForm.NativeExe ? _paths.NativePublishedExe : _paths.PublishedExe;
         if (!File.Exists(exe))
         {
             _log.Add($"There's no {exe} yet. Build exe makes it.", LogKind.Error);
@@ -43,7 +43,7 @@ public partial class MainWindow
         }
 
         _log.Add($"Run exe: {exe}", LogKind.Step);
-        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = _paths.PublishFolder });
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
     }
 
     private static void OpenFolder(string folder)

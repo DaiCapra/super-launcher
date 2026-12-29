@@ -20,6 +20,9 @@
                 <CheckBox x:Name="TieredJitBox" Content="Tiered JIT (starts faster)"
                           ToolTip.Tip="About 0.5 s faster start. Off: the same seed always draws the same picture." />
 
+                <CheckBox x:Name="NativeExeBox" Content="Native exe"
+                          ToolTip.Tip="Build exe and Run exe use the game compiled to machine code (Native AOT), in its own folder in dist. It starts faster and is harder to take apart, but takes about 10 minutes and 4 GB of memory to build. Play and Build don't change." />
+
                 <TextBlock Text="GAME" Classes="SectionHeader" />
                 <CheckBox x:Name="EmbedBox" Content="Play in launcher"
                           ToolTip.Tip="Show the game's window in the Game tab instead of its own window." />
